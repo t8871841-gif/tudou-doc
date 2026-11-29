@@ -393,7 +393,7 @@ body[data-live] .demo-tag{display:none}
    Fixed to the HUD page viewport (the WebView is the top 3/5 in portrait), so they can
    never overlap the native dialogue below. Hidden by default; a tap on the HUD shows
    them (.on), a tap on a button / 8 s idle / any mic state change hides them again. */
-#demoQuick{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:none;gap:14px;width:min(94vw,560px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;justify-content:flex-start;z-index:8}
+#demoQuick{position:fixed;left:50%;bottom:max(14px,env(safe-area-inset-bottom,0px));transform:translateX(-50%) translateZ(0);will-change:transform;display:none;gap:14px;width:min(94vw,560px);overflow-x:auto;overflow-y:hidden;scrollbar-width:none;justify-content:flex-start;z-index:8} /* 2026-11-29 闪烁修：提为独立合成层，防 WebGL 重绘时毛玻璃按钮图层被丢（毛玻璃保留）。 */
 #demoQuick.on{display:flex}
 #demoQuick::-webkit-scrollbar{display:none}
 /* 第 4 批·液态玻璃 + 彩色：每个按钮一个主色（RGB 三元组，供 rgba(var(--dq-accent), alpha) 用）。

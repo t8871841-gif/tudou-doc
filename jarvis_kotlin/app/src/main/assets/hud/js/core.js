@@ -325,4 +325,4 @@ nodes.forEach(n => { n.m.visible = false; });
 const labels = nodes.map((n, i) => { const s = document.createElement('span'); if (i % 2 === 0) s.className = 'warm'; labelBox.appendChild(s); return s; });
 const linkPath = $('#linkPath'); let linkDash = 0;
 function relabel() { labels.forEach(s => { s.textContent = (Math.random() * 2 - 1).toFixed(2); }); }
-relabel(); setInterval(relabel, 2600);
+relabel(); /* 2026-11-29 闪烁修：数字只赋一次值，不再每 2.6 秒重随机（重随机是数字闪烁的主因）。 */
