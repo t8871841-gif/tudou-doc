@@ -581,23 +581,26 @@ object OrbController {
         if (dodged) return // 让位期间不收起：这时 lp.x 是让位后的临时位置，记成 dockedX 就错了
         // 差距 8b：任务沉底期间不收起——沉底后 doCollapse 再把它收成 15%，就跟任务沉底打架了。
         if (taskHidden || taskPerched) return
-        val w = wm ?: return
         val o = orb ?: return
         val lp = orbLp ?: return
         dockedX = lp.x
         dockedY = lp.y
         val onLeft = lp.x <= 0
         val hiddenAmount = (lp.width * (1f - COLLAPSED_VISIBLE_FRACTION)).toInt()
-        val target = if (onLeft) -hiddenAmount else lp.x + hiddenAmount
         collapsed = true
         // M35：收起会把球移出屏幕大半，气泡跟着球走（不撤掉）。
         repositionBubble()
         edgeAnimator?.cancel()
-        edgeAnimator = ValueAnimator.ofInt(lp.x, target).apply {
+        // 2026-11-29：真机（Flyme/Android 16）上无障碍悬浮窗移不到屏外——
+        // 窗口滑到屏外会被系统拦回（或静默失败），只剩变淡在跑，球永远收不起来
+        // （视频末尾球变淡了就是变淡在跑，滑动没动）。改滑窗口为滑球本身：
+        // 窗口留在边上，OrbView 平移出窗口、被窗口裁掉，只留一小截水滴在边上；
+        // 触摸范围跟着平移走，效果和滑窗口一样。
+        val targetTx = if (onLeft) -hiddenAmount.toFloat() else hiddenAmount.toFloat()
+        edgeAnimator = ValueAnimator.ofFloat(o.translationX, targetTx).apply {
             duration = COLLAPSE_ANIM_MS
             addUpdateListener {
-                lp.x = it.animatedValue as Int
-                try { w.updateViewLayout(o, lp) } catch (_: Exception) {}
+                o.translationX = it.animatedValue as Float
                 repositionBubble()
             }
             start()
@@ -619,6 +622,7 @@ object OrbController {
         val o = orb ?: return
         val lp = orbLp ?: return
         o.animate().cancel()
+        o.translationX = 0f // 收起滑的是球本身（translationX），展开要归零
         o.alpha = COLLAPSED_ALPHA // 2026-11-29 用户令：全程透明——展开也不恢复 100%，一直保持收起时的 55%。
         lp.x = dockedX
         lp.y = dockedY
