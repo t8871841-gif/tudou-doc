@@ -619,7 +619,7 @@ object OrbController {
         val o = orb ?: return
         val lp = orbLp ?: return
         o.animate().cancel()
-        o.alpha = 1f
+        o.alpha = COLLAPSED_ALPHA // 2026-11-29 用户令：全程透明——展开也不恢复 100%，一直保持收起时的 55%。
         lp.x = dockedX
         lp.y = dockedY
         try { wm?.updateViewLayout(o, lp) } catch (_: Exception) {}
@@ -777,6 +777,7 @@ object OrbController {
             }
         })
         v.setState(displayState())
+        v.alpha = COLLAPSED_ALPHA // 2026-11-29 用户令：全程透明——球一出现就是 55%，不再先 100% 再变淡。
         try {
             w.addView(v, lp)
             orb = v
