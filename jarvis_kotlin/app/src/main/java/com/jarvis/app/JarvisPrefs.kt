@@ -461,4 +461,25 @@ object JarvisPrefs {
     fun setOriloCustomBgUri(ctx: Context, v: String) {
         p(ctx).edit().putString(KEY_ORILO_CUSTOM_BG_URI, v).apply()
     }
+
+    // ---------- 第 99 批：设置页背景（默认 / 自定义静态图） ----------
+    // 设置页自己的背景，跟主界面/动态水滴的背景彻底分开：独立的存储 key、
+    // 独立的入口、独立的读取逻辑，互不同步、互不影响。不要复用水滴背景的 key，
+    // 不要在设置页里读水滴背景——“不要重复设置”指的是逻辑上只设一份、各管各的。
+    private const val KEY_SETTINGS_BG_MODE = "settings_bg_mode"
+    const val SETTINGS_BG_DEFAULT = "default"
+    const val SETTINGS_BG_CUSTOM = "custom"
+
+    fun getSettingsBgMode(ctx: Context): String = p(ctx).getString(KEY_SETTINGS_BG_MODE, SETTINGS_BG_DEFAULT) ?: SETTINGS_BG_DEFAULT
+    fun setSettingsBgMode(ctx: Context, v: String) {
+        p(ctx).edit().putString(KEY_SETTINGS_BG_MODE, if (v == SETTINGS_BG_CUSTOM) SETTINGS_BG_CUSTOM else SETTINGS_BG_DEFAULT).apply()
+    }
+    fun isSettingsBgCustom(ctx: Context): Boolean = getSettingsBgMode(ctx) == SETTINGS_BG_CUSTOM
+
+    private const val KEY_SETTINGS_CUSTOM_BG_URI = "settings_custom_bg_uri"
+
+    fun getSettingsCustomBgUri(ctx: Context): String = p(ctx).getString(KEY_SETTINGS_CUSTOM_BG_URI, "") ?: ""
+    fun setSettingsCustomBgUri(ctx: Context, v: String) {
+        p(ctx).edit().putString(KEY_SETTINGS_CUSTOM_BG_URI, v).apply()
+    }
 }

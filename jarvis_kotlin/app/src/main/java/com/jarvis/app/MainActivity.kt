@@ -115,6 +115,9 @@ class MainActivity : Activity() {
         const val REQ_PICK_ATTACH_FILE = 5155
         // 第 90 批：动态水滴自定义背景，图库选图（ACTION_OPEN_DOCUMENT 回调）。
         const val REQ_PICK_ORILO_BG = 5156
+        // 第 99 批：设置页自定义背景，图库选图（ACTION_OPEN_DOCUMENT 回调）。
+        // 跟水滴背景的 5156 分开，逻辑上彻底分开、不要重复设置。
+        const val REQ_PICK_SETTINGS_BG = 5157
         // 竖屏面板重做：手势只认对话框区（下 1/3）；上 2/3（HUD 动画）不再参与手势。
         const val SWIPE_ZONE_NONE = 0
         const val SWIPE_ZONE_DIALOG = 1
@@ -207,6 +210,11 @@ class MainActivity : Activity() {
     private lateinit var dialogueBgStatusText: TextView
     private lateinit var oriloBgStatusText: TextView
     private lateinit var oriloBgCustomRows: LinearLayout
+    // 第 99 批·设置页背景：自己的状态行 + 自定义行 + 全屏照片层，跟水滴背景的
+    // 字段分开，逻辑上彻底分开。
+    private var settingsBgImageView: ImageView? = null
+    private lateinit var settingsBgStatusText: TextView
+    private lateinit var settingsBgCustomRows: LinearLayout
     // Shizuku 配对：状态行 + 配对按钮，字段化以便进页与点按钮后都能刷新。
     private lateinit var shizukuStatusText: TextView
     private lateinit var shizukuPairButton: Button
@@ -360,6 +368,15 @@ class MainActivity : Activity() {
         root.addView(oriloDroplet, 2, FrameLayout.LayoutParams(
             FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
 
+        // 第 99 批·设置页背景：自己的全屏照片层，插 index 3——GL 层（index 2）之上、
+        // 设置页（settingsScroll）之下。只在设置页自定义在用时显示，主界面看不见它，
+        // 跟水滴背景的 GL 层互不干扰。CENTER_CROP：照片铺满屏，裁边不留黑条。
+        settingsBgImageView = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            visibility = View.GONE
+        }.also { root.addView(it, 3) }
+
         // HUD WebView 常驻（只建一次），竖屏藏起来停渲染，横屏全屏显示；再按当前方向摆一次。
         setupHudWebView(root)
         applyOrientationLayout()
@@ -503,8 +520,8 @@ class MainActivity : Activity() {
             // 第 37 批：删掉——外面聚光/影子已在 GL 水滴着色器里，背景 View 那份被 GL 盖住。
         }
         refreshSettingsGear()
-        // 第 93 批：风格切换时重算设置页背景——切进 Orilo 自定义时去暗底，
-        // 切回经典时按对话背景图那路恢复（深空渐变或对话暗罩子）。
+        // 第 99 批：风格切换时重算设置页背景——设置页背景只读自己的 key，
+        // 跟水滴背景彻底分开；切风格不影响设置页背景。
         refreshDialogueBackground()
     }
 
@@ -1719,11 +1736,12 @@ class MainActivity : Activity() {
             intArrayOf(0xB3000000.toInt(), 0x99000000.toInt())
         )
 
-    // 第 94 批（用户令：设置页字体黑色）：Orilo 自定义背景是否在用。
-    // refreshDialogueBackground() 的早退条件与字色切换共用这一处，别各写一份。
-    private fun isOriloCustomBgActive(): Boolean =
-        JarvisPrefs.isOriloStyle(this) && JarvisPrefs.isOriloBgCustom(this) &&
-            JarvisPrefs.getOriloCustomBgUri(this).isNotBlank()
+    // 第 99 批（用户令：设置页背景与水滴背景彻底分开）：设置页自定义背景是否在用。
+    // 只读设置页自己的 key，不读水滴背景（Orilo）的 key，不看主界面风格——
+    // 设置页背景跟主界面/动态水滴互不同步。字色切换与设置页背景共用这一处，别各写一份。
+    private fun isSettingsCustomBgActive(): Boolean =
+        JarvisPrefs.isSettingsBgCustom(this) &&
+            JarvisPrefs.getSettingsCustomBgUri(this).isNotBlank()
 
     // 第 94 批：设置页字色跟背景走。自定义背景透出来（浅色底）时，设置页里直接
     // 贴在背景上的浅色字一律改黑（透明度保留，次字仍比主字淡）；切回深色底时从
@@ -1736,7 +1754,7 @@ class MainActivity : Activity() {
 
     private fun refreshSettingsTextColor() {
         if (!::settingsScroll.isInitialized) return
-        val toBlack = isOriloCustomBgActive()
+        val toBlack = isSettingsCustomBgActive()
         fun map(orig: Int): Int {
             if (!toBlack) return orig
             val lum = 0.299 * Color.red(orig) + 0.587 * Color.green(orig) + 0.114 * Color.blue(orig)
@@ -1756,28 +1774,62 @@ class MainActivity : Activity() {
         walk(settingsScroll)
     }
 
-    /** D 批·对话区背景图：选过用图库那张（按宽度等比缩小解码，大照片不占满内存），
-     * 上面压一层暗色罩子保白字可读；没选过/授权丢了/解不出来就回深空渐变，
-     * 不报错、不弹 toast。homePanel（对话区）与 settingsScroll（设置页）同时换，行为一致。 */
-    private fun refreshDialogueBackground() {
-        val iv = dialogueBgImageView ?: return
-        // 第 94 批：背景与字色同批切换——自定义透出来时字改黑，切回深色底时字恢复。
+    /** 第 99 批·设置页背景：只读设置页自己的 key，跟水滴背景彻底分开。
+     * 设置页自定义在用时，设置页背景置空、自定义图从设置页自己的照片层透出来，
+     * 不压黑、不加暗罩子；解不出来回深空渐变。没设设置页自定义时照片层藏起，
+     * 设置页背景留给对话那路（对话照片+暗罩，或深空渐变）。 */
+    private fun refreshSettingsBackground() {
+        // 背景与字色同批切换——设置页自定义透出来时字改黑，切回深色底时字恢复。
         refreshSettingsTextColor()
-        // 第 93 批（用户令：自定义背景不压黑，任何界面都不要暗罩子，包括设置页）：
-        // Orilo 自定义静态图在用时，设置页背景置空——自定义图从全屏 GL 层透出来，
-        // 不盖深空渐变、也不压对话暗罩子（上 70%→下 60% 黑）。对话背景图那路只在经典档生效。
-        if (isOriloCustomBgActive()) {
-            iv.visibility = View.GONE
-            settingsScroll.background = null
+        val sbiv = settingsBgImageView ?: return
+        if (!isSettingsCustomBgActive()) {
+            sbiv.visibility = View.GONE
+            sbiv.setImageDrawable(null)
             return
         }
+        settingsScroll.background = null
+        val uri = try {
+            Uri.parse(JarvisPrefs.getSettingsCustomBgUri(this))
+        } catch (e: Exception) {
+            null
+        }
+        if (uri == null) {
+            sbiv.visibility = View.GONE
+            sbiv.setImageDrawable(null)
+            settingsScroll.background = deepSpaceBackground()
+            return
+        }
+        uiScope.launch(Dispatchers.IO) {
+            val bmp = decodeSampledBitmap(uri, 1080)
+            withContext(Dispatchers.Main) {
+                if (bmp != null) {
+                    sbiv.setImageBitmap(bmp)
+                    sbiv.visibility = View.VISIBLE
+                } else {
+                    sbiv.visibility = View.GONE
+                    sbiv.setImageDrawable(null)
+                    settingsScroll.background = deepSpaceBackground()
+                }
+            }
+        }
+    }
+
+    /** D 批·对话区背景图：选过用图库那张（按宽度等比缩小解码，大照片不占满内存），
+     * 上面压一层暗色罩子保白字可读；没选过/授权丢了/解不出来就回深空渐变，
+     * 不报错、不弹 toast。第 99 批：这里只管对话照片层与 homePanel；设置页背景
+     * 由 refreshSettingsBackground() 单独算，设置页自定义在用时下面不再碰设置页背景。 */
+    private fun refreshDialogueBackground() {
+        val iv = dialogueBgImageView ?: return
+        refreshSettingsBackground()
+        // 第 93 批（用户令：自定义背景不压黑）已由 refreshSettingsBackground 接管：
+        // 设置页自定义在用时设置页背景置空透出自己的图，这里不再读水滴背景的 key。
         val uriStr = JarvisPrefs.getDialogueBgUri(this)
         if (uriStr.isBlank()) {
             iv.visibility = View.GONE
             iv.setImageDrawable(null)
             // Orilo 档下 homePanel 背景由 applyMainStyle 置空（透出流动底），这里别盖回去。
             if (!JarvisPrefs.isOriloStyle(this)) homePanel.background = deepSpaceBackground()
-            settingsScroll.background = deepSpaceBackground()
+            if (!isSettingsCustomBgActive()) settingsScroll.background = deepSpaceBackground()
             return
         }
         val uri = try {
@@ -1790,7 +1842,7 @@ class MainActivity : Activity() {
             iv.setImageDrawable(null)
             // Orilo 档下 homePanel 背景由 applyMainStyle 置空（透出流动底），这里别盖回去。
             if (!JarvisPrefs.isOriloStyle(this)) homePanel.background = deepSpaceBackground()
-            settingsScroll.background = deepSpaceBackground()
+            if (!isSettingsCustomBgActive()) settingsScroll.background = deepSpaceBackground()
             return
         }
         uiScope.launch(Dispatchers.IO) {
@@ -1806,13 +1858,13 @@ class MainActivity : Activity() {
                         iv.visibility = View.VISIBLE
                         homePanel.background = dialogueScrim()
                     }
-                    settingsScroll.background = dialogueScrim()
+                    if (!isSettingsCustomBgActive()) settingsScroll.background = dialogueScrim()
                 } else {
                     iv.visibility = View.GONE
                     iv.setImageDrawable(null)
                     // Orilo 档下 homePanel 背景由 applyMainStyle 置空（透出流动底），这里别盖回去。
                     if (!JarvisPrefs.isOriloStyle(this@MainActivity)) homePanel.background = deepSpaceBackground()
-                    settingsScroll.background = deepSpaceBackground()
+                    if (!isSettingsCustomBgActive()) settingsScroll.background = deepSpaceBackground()
                 }
             }
         }
@@ -3028,6 +3080,7 @@ class MainActivity : Activity() {
             Triple("✅", "功能自检", { v -> buildSelfCheckSection(v) }),
             Triple("💬", "对话与语音", { v -> buildVoiceSettingsSection(v) }),
             Triple("🖼️", "主界面", { v -> buildHomeScreenSection(v) }),
+            Triple("🎨", "设置页背景", { v -> buildSettingsBgSection(v) }),
             Triple("👁️", "视觉看屏", { v -> buildVisionSection(v) }),
             Triple("🚀", "常驻与入口", { v -> buildEntrySection(v) }),
             Triple("🔗", "Shizuku 配对", { v -> buildShizukuSection(v) }),
@@ -3060,6 +3113,10 @@ class MainActivity : Activity() {
         if (title == "主界面") {
             refreshPortraitBgStatus()
             refreshStageModeStatus()
+        }
+        if (title == "设置页背景") {
+            refreshSettingsBgStatus()
+            refreshSettingsBgCustomRows()
         }
         if (title == "Shizuku 配对") refreshShizukuStatus()
     }
@@ -3217,8 +3274,9 @@ class MainActivity : Activity() {
             ) {
                 override fun getView(pos: Int, v: View?, parent: android.view.ViewGroup): View {
                     val tv = super.getView(pos, v, parent) as TextView
-                    // 第 94 批：自定义背景透出来时选中行改黑字（下拉行仍是系统浅底，深字不动）。
-                    tv.setTextColor(if (isOriloCustomBgActive()) Color.BLACK else HudPalette.ICE)
+                    // 第 99 批：设置页自定义背景透出来时选中行改黑字（下拉行仍是系统浅底，深字不动）。
+                    // 这里跟设置页背景走，不跟水滴背景走。
+                    tv.setTextColor(if (isSettingsCustomBgActive()) Color.BLACK else HudPalette.ICE)
                     return tv
                 }
                 override fun getDropDownView(pos: Int, v: View?, parent: android.view.ViewGroup): View {
@@ -3561,7 +3619,7 @@ class MainActivity : Activity() {
             JarvisPrefs.setOriloBgMode(this, if (i == 1) JarvisPrefs.ORILO_BG_CUSTOM else JarvisPrefs.ORILO_BG_DEFAULT)
             refreshOriloBgStatus()
             refreshOriloBgCustomRows()
-            refreshDialogueBackground() // 第 93 批：切模式立刻重算设置页背景（自定义→透出原图，不压黑）。
+            refreshDialogueBackground() // 第 99 批：水滴背景只管主界面，不再动设置页背景（设置页只读自己的 key）。
             toast(if (i == 1) "已切到自定义背景" else "已切回默认动态")
         })
         oriloBgStatusText = TextView(this).apply {
@@ -3608,6 +3666,64 @@ class MainActivity : Activity() {
     private fun refreshOriloBgCustomRows() {
         if (!::oriloBgCustomRows.isInitialized) return
         oriloBgCustomRows.visibility = if (JarvisPrefs.isOriloBgCustom(this)) android.view.View.VISIBLE else android.view.View.GONE
+    }
+
+    /** 第 99 批：设置页背景——单独列出来的入口，跟水滴背景彻底分开。
+     * 默认 / 自定义两档，只读设置页自己的 key，不碰水滴背景的 key；
+     * 主界面/动态水滴那边改背景，设置页这里不动，反过来也一样。 */
+    private fun buildSettingsBgSection(root: LinearLayout) {
+        root.addView(segmentedRow("设置页背景", listOf("默认", "自定义"),
+            if (JarvisPrefs.isSettingsBgCustom(this)) 1 else 0) { i ->
+            JarvisPrefs.setSettingsBgMode(this, if (i == 1) JarvisPrefs.SETTINGS_BG_CUSTOM else JarvisPrefs.SETTINGS_BG_DEFAULT)
+            refreshSettingsBgStatus()
+            refreshSettingsBgCustomRows()
+            refreshDialogueBackground() // 第 99 批：切模式立刻重算设置页背景（自定义→透出自己的图，不压黑）。
+            toast(if (i == 1) "已切到自定义背景" else "已切回默认背景")
+        })
+        settingsBgStatusText = TextView(this).apply {
+            textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
+        }
+        refreshSettingsBgStatus()
+        root.addView(settingsBgStatusText)
+        settingsBgCustomRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        settingsBgCustomRows.addView(btn("从图库选一张背景图") {
+            try {
+                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                }
+                @Suppress("DEPRECATION")
+                startActivityForResult(i, REQ_PICK_SETTINGS_BG)
+            } catch (e: Exception) {
+                toast("打不开图库：${e.message}")
+            }
+        })
+        settingsBgCustomRows.addView(btn("恢复默认背景") {
+            JarvisPrefs.setSettingsBgMode(this, JarvisPrefs.SETTINGS_BG_DEFAULT)
+            refreshSettingsBgStatus()
+            refreshSettingsBgCustomRows()
+            // 分段行的选中态由 segmentedRow 自己在点按时改；这里改完设置要重建页面才对上。
+            recreate()
+        })
+        root.addView(settingsBgCustomRows)
+        refreshSettingsBgCustomRows()
+    }
+
+    private fun refreshSettingsBgStatus() {
+        if (!::settingsBgStatusText.isInitialized) return
+        settingsBgStatusText.text = if (!JarvisPrefs.isSettingsBgCustom(this)) {
+            "设置页背景：默认（深空渐变）"
+        } else if (JarvisPrefs.getSettingsCustomBgUri(this).isBlank()) {
+            "设置页背景：自定义（还没选图，先用默认顶着）"
+        } else {
+            "设置页背景：自定义（已选一张图，静态显示）"
+        }
+    }
+
+    private fun refreshSettingsBgCustomRows() {
+        if (!::settingsBgCustomRows.isInitialized) return
+        settingsBgCustomRows.visibility = if (JarvisPrefs.isSettingsBgCustom(this)) android.view.View.VISIBLE else android.view.View.GONE
     }
 
     /** 批三新增：「记忆」分区——总开关、列表（分域+时间）、逐条删除、一键清空。数据在 MemoryService（Room）。 */
@@ -3973,8 +4089,25 @@ class MainActivity : Activity() {
                 }
                 JarvisPrefs.setOriloCustomBgUri(this, uri.toString())
                 refreshOriloBgStatus()
-                refreshDialogueBackground() // 第 93 批：选图后设置页立刻透出原图，不压黑。
+                refreshDialogueBackground() // 第 99 批：水滴背景只管主界面，不再动设置页背景。
                 toast("水滴背景图已换")
+            }
+            return
+        }
+        // 第 99 批：设置页自定义背景——图库选图回调，拿持久授权存起来，立即换背景。
+        // 只写设置页自己的 key，不碰水滴背景的 key。
+        if (requestCode == REQ_PICK_SETTINGS_BG) {
+            val uri = data?.data
+            if (resultCode == RESULT_OK && uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                } catch (e: Exception) {
+                    // 拿不到持久授权也先用着：本次能显示，下次打开可能回默认。
+                }
+                JarvisPrefs.setSettingsCustomBgUri(this, uri.toString())
+                refreshSettingsBgStatus()
+                refreshDialogueBackground() // 第 99 批：选图后设置页立刻透出自己的图，不压黑。
+                toast("设置页背景图已换")
             }
             return
         }
