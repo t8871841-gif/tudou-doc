@@ -440,6 +440,10 @@ class DropletGlRenderer(private val context: Context) {
             // 第 81 批（补）：再看 4454——Orilo 顶部没有黑斑也没有黑线，顶部是
             // 从 0.85R（144）到边缘外 1.03R（113）平滑变暗，约 20%，摊在 0.2R
             // 的宽度上。改成宽缓坡：从 0.70R 起渐暗，到边缘 0.20。
+            // 第 98 批（2026-12-01 用户令：顶部还是黑斑，调淡、不放宽）：
+            // jk-v133 真机量到顶部边缘 124、里面 162，暗 24%，贴着饱和高光
+            // 显成黑斑。遮罩宽度（±20°）与径向缓坡（0.70R 起）都不动，只把
+            // 深度 0.20→0.12。
             float darkBand = smoothstep(R_eff * 0.70, R_eff, dist);
             // 第 78 批：漫反射计算整段删掉（上面已从合成里拿掉，留着是死代码）。
             // 大高光：右上，窄核心（旧 Canvas 高光的 GLSL 版：中心 0.47r/-0.65r，
@@ -646,7 +650,7 @@ class DropletGlRenderer(private val context: Context) {
             vec3 bg = texture(uBgTex, gl_FragCoord.xy / uRes).rgb;
             vec3 result = refracted * 0.98 * alpha + bg * (1.0 - alpha);
             // 暗特征先乘（暗带、暗边只压暗水滴表面）。
-            result *= (1.0 - darkBand * 0.20 * topDarkMask);
+            result *= (1.0 - darkBand * 0.12 * topDarkMask);
             result *= (1.0 - rimDark);
             // 亮特征直接加（不乘 alpha）。
             // 第 47 批（1:1 复制）：笑脸系数 0.25→0.20。v105 真机量过，
