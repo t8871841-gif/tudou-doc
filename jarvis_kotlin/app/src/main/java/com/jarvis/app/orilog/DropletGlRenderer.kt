@@ -317,10 +317,19 @@ class DropletGlRenderer(private val context: Context) {
             // （0.82 vs 1.09px/帧），起伏主要在 1.5–2.1 秒（轴在转），参考是
             // 0.3 秒快闪。幅度与轴都不动，只把快脉动 3.0→4.5（0.33 秒→0.22 秒
             // 一轮），边缘闪得更快。
+            // 第 105 批（2026-12-01 用户令：晃动太生硬——看 Orilo 视频实测）：
+            // 轮廓是会变的，但不是干净的椭圆横竖翻。Orilo 拟合圆心实测：
+            // l=2 占 7.43%R、l=3 占 4.96%R（l=3 是 l=2 的 0.67 倍），形状
+            // 从来不是纯椭圆。咱们只有纯 l=2，所以看着生硬。加一股 l=3
+            // （三角模态），角度独立游走（种子 47、速率 0.25，不跟 l=2 同步），
+            // 振幅 0.008（约 l=2 均方根的六成），把椭圆打破；l=2 两股不动。
             float ellipAmp = 0.008 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
             float fastAmp = 0.017 * (2.0 * vnoise(uTime * 2.0 + 9.0) - 1.0);
+            float triAngle = 1.5707963 + 0.60 * vnoise(uTime * 0.25 + 47.0);
+            float triAmp = 0.008 * (1.0 + 0.6 * vnoise(uTime * 3.7 + 61.0));
             float ellip = 1.0 + ellipAmp * cos(2.0 * (theta - ellipAngle))
                 + fastAmp * cos(2.0 * (theta - fastAngle))
+                + triAmp * cos(3.0 * (theta - triAngle))
                 + 0.005 * vnoise(uTime * 8.0 + theta * 3.0);
             // 蛋形（第 74 批）：水滴不是绝对正圆。受表面张力/透视影响，视觉上
             // 极微的“上宽下窄”，底部接触面略扁。静态形态微调：egg = 1 +
