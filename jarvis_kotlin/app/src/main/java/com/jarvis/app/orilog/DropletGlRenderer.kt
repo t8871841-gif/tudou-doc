@@ -36,9 +36,9 @@ import android.os.SystemClock
  */
 class DropletGlRenderer(private val context: Context) {
 
-    /** 中心漂移幅度（半径分数），默认 0.05。 */
+    /** 中心漂移幅度（半径分数），默认 0.05。第 103 批：0.05→0.07（Henry 视频实测中心漂移 Cx 9px、Cy 11px）。 */
     @Volatile
-    var driftFrac: Float = 0.05f
+    var driftFrac: Float = 0.07f
 
     // ---- 悬浮球模式（第 83 批，用户令：悬浮球也换成水滴，主水滴的 2/3）----
     // 主界面是整屏不透明：贴图 pass 把 FBO 背景全屏贴出来，水滴采同一份纹理。
@@ -298,8 +298,12 @@ class DropletGlRenderer(private val context: Context) {
             // ±0.45 弧度（约 ±26°）小角度游走；振幅、快翻符号（2Hz）都不动——
             // 上下抻长时左右收窄、上下回缩时左右放宽，重力拽下去又弹回来的感觉。
             // 均匀呼吸（四周同时收缩）本来就没有，breatheFactor 恒为 1.0，这句是再确认。
-            float ellipAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.3 + 13.0);
-            float fastAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.3 + 29.0);
+            // 第 103 批（2026-12-01 用户令：按 Henry 视频 181 帧实测）：晃动幅度
+            // 还是偏小——Rx/Ry 标准差 4.7px（2.3%R），中心漂移 Cx 9px、Cy 11px，
+            // Rx/Ry 负相关 -0.406（l=2，轴游走）。慢股 0.005→0.008、快股
+            // 0.012→0.017、漂移 0.05→0.07、轴游走 ±0.45→±0.60（约 ±34°）。
+            float ellipAngle = 1.5707963 + 0.60 * vnoise(uTime * 0.3 + 13.0);
+            float fastAngle = 1.5707963 + 0.60 * vnoise(uTime * 0.3 + 29.0);
             // 第 84 批：用户说抖动幅度没有 Orilo 大——30fps 量横向半径，Orilo
             // 206–214px（std 2.35px）、我们卡在 193–194px。振幅 0.01→0.02
             // （约 2%，Orilo 约 1.1–2.3%），轴仍慢的不规则走（61 批修法不动），
@@ -313,8 +317,8 @@ class DropletGlRenderer(private val context: Context) {
             // （0.82 vs 1.09px/帧），起伏主要在 1.5–2.1 秒（轴在转），参考是
             // 0.3 秒快闪。幅度与轴都不动，只把快脉动 3.0→4.5（0.33 秒→0.22 秒
             // 一轮），边缘闪得更快。
-            float ellipAmp = 0.005 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
-            float fastAmp = 0.012 * (2.0 * vnoise(uTime * 2.0 + 9.0) - 1.0);
+            float ellipAmp = 0.008 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
+            float fastAmp = 0.017 * (2.0 * vnoise(uTime * 2.0 + 9.0) - 1.0);
             float ellip = 1.0 + ellipAmp * cos(2.0 * (theta - ellipAngle))
                 + fastAmp * cos(2.0 * (theta - fastAngle))
                 + 0.005 * vnoise(uTime * 8.0 + theta * 3.0);
@@ -413,7 +417,52 @@ class DropletGlRenderer(private val context: Context) {
             // 圆周处理过猛。120 是第 50 批之前的值；现在 alpha 已提到
             // 0.85–1.0，折射显出来了，120 够用，采得近、颜色跟得上局部背景。
             float bend = 120.0;
-            vec2 refractUv = gl_FragCoord.xy / uRes + vec2(n2.x, -n2.y) * bend * (1.0 - nz) / uRes;
+            // 涟漪：第 103 批（2026-12-01 用户令：单波模型）。以前是三点连续正弦、
+            // 细圆环、往上加白——错的。用户定：一道波从受力点扩展到整个水滴，
+            // 然后结束；不同受力点、不同方向。改成离散单波事件：波前是高斯环，
+            // 以 0.7R/秒从源点向外扩，扩满水滴后衰减结束；表面起伏的梯度
+            // 扰动法线、进而扰动折射（不是往上加白）。三个源点轮流起波，
+            // 15 秒一圈，触发 t%15=0/6/11（左下 135°、右下 45°、左上 225°）。
+            // 折射只用扰动后的 n2r，笑脸/高光等特征仍用原 n2（不动）。
+            vec2 rippleTilt = vec2(0.0);
+            {
+                vec2 src = vec2(cos(2.356), sin(2.356));
+                vec2 toFrag = n2 - src;
+                float d = length(toFrag);
+                float dt = mod(uTime - 0.0, 15.0);
+                float waveR = 0.7 * dt;
+                float width = 0.15;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
+                float dWdd = w * (-2.0 * (d - waveR) / (width * width));
+                vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
+                rippleTilt += dir * dWdd * 0.01;
+            }
+            {
+                vec2 src = vec2(cos(0.785), sin(0.785));
+                vec2 toFrag = n2 - src;
+                float d = length(toFrag);
+                float dt = mod(uTime - 6.0, 15.0);
+                float waveR = 0.7 * dt;
+                float width = 0.15;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
+                float dWdd = w * (-2.0 * (d - waveR) / (width * width));
+                vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
+                rippleTilt += dir * dWdd * 0.01;
+            }
+            {
+                vec2 src = vec2(cos(-2.356), sin(-2.356));
+                vec2 toFrag = n2 - src;
+                float d = length(toFrag);
+                float dt = mod(uTime - 11.0, 15.0);
+                float waveR = 0.7 * dt;
+                float width = 0.15;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
+                float dWdd = w * (-2.0 * (d - waveR) / (width * width));
+                vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
+                rippleTilt += dir * dWdd * 0.01;
+            }
+            vec2 n2r = n2 + rippleTilt;
+            vec2 refractUv = gl_FragCoord.xy / uRes + vec2(n2r.x, -n2r.y) * bend * (1.0 - nz) / uRes;
             vec3 refracted = texture(uBgTex, refractUv).rgb;
             // 边缘（按呼吸后的有效半径算）。第 45 批（DeepSeek 对比点 1、4）：
             // 亮边带从 0.90R–R 收窄到 0.94R–R——之前那圈白边太粗、太实，
@@ -423,10 +472,18 @@ class DropletGlRenderer(private val context: Context) {
             // 在顶部射线上等于 r/R——暗带只在 r>0.94R 才出现，成了一道细环。
             // 4454 的顶部暗区从 0.85R 就开始了。改成方向余弦（只跟角度有关），
             // 径向范围由 darkBand 的缓坡管。
-            float cosTop = -n2.y / max(length(n2), 0.001);
+            // 第 103 批（2026-12-01 用户令：按 Henry 视频实测）：暗带不在正上方，
+            // 最暗在右上 -30°~-20°（上边缘 0.95R 处亮度 87~94，正上方 114~116）。
+            // 暗带中心从正上方移到右上 -25° 方向，遮罩宽度（±20°）不动。
+            vec2 darkBandDir = normalize(vec2(0.906, -0.423));
+            float cosTop = dot(normalize(n2), darkBandDir);
             float topDarkMask = smoothstep(0.94, 0.98, cosTop);
             // 底部笑脸
-            vec2 bottomDir = normalize(vec2(-0.42, 0.91));
+            // 第 103 批（2026-12-01 用户令：按 Henry 视频实测）：亮区在左下
+            // 120°~170°（0.87R 处亮度 141~142，正下方 90° 只有 89），不是窄弧，
+            // 是一片宽亮区。方向从 115° 移到 145°（亮区中心），径向高斯从
+            // σ=0.05R 放宽到 0.10R，系数 0.05→0.08（实测亮 +20 点）。
+            vec2 bottomDir = normalize(vec2(-0.819, 0.574));
             float cosBottom = dot(normalize(n2), bottomDir);
             float smileMask = smoothstep(0.60, 0.85, cosBottom);
             // 第 89 批：笑脸原来是 edge（0.94R–R）的细环，真机上成了一条贴边
@@ -434,7 +491,7 @@ class DropletGlRenderer(private val context: Context) {
             // 0.92R、宽 0.05R，往里铺到 ~0.85R、往外收到边缘，柔、不成线。
             // 第 96 批（2026-11-28 用户令：左下光带太宽——实测）：参考峰值在
             // 0.86–0.88R，咱们在 0.92R。峰值半径 0.92R→0.87R。
-            float smileBright = exp(-pow((length(n2) - 0.87) / 0.05, 2.0)) * smileMask;
+            float smileBright = exp(-pow((length(n2) - 0.87) / 0.10, 2.0)) * smileMask;
             // 顶部暗带。第 45 批曾把它收窄成 0.94R–0.975R 的细环、强度 0.53——
             // 错了：jk-v117 真机量到顶部边缘 54，比里面暗一半，成了一处黑斑。
             // 第 81 批（补）：再看 4454——Orilo 顶部没有黑斑也没有黑线，顶部是
@@ -455,9 +512,12 @@ class DropletGlRenderer(private val context: Context) {
             // 相关时间约 4 秒），缓慢漂移、不抖动。
             // 第 84 批：用户说抖动幅度没有 Orilo 大——高光游走实测 Orilo ±25px，
             // 我们只有 ±14px。0.07→0.12，回到 49 批注释里写的参考值。
-            vec2 hlWander = vec2(0.12 * vnoise(uTime * 2.0 + 11.0),
-                0.12 * vnoise(uTime * 1.7 + 23.0));
-            vec2 hlC = vec2(0.47, -0.65) + hlWander;
+            // 第 103 批（2026-12-01 用户令：按 Henry 视频实测）：高光中心在
+            // (0.58,-0.75)（贴近上边缘、偏右），不是 (0.47,-0.65)。两帧之间
+            // 中心挪了 22px（0.13R），游走 0.12→0.15。
+            vec2 hlWander = vec2(0.15 * vnoise(uTime * 2.0 + 11.0),
+                0.15 * vnoise(uTime * 1.7 + 23.0));
+            vec2 hlC = vec2(0.58, -0.75) + hlWander;
             vec2 hlD = n2 - hlC;
             float hlAng = -0.698;
             float hlCa = cos(hlAng), hlSa = sin(hlAng);
@@ -529,7 +589,11 @@ class DropletGlRenderer(private val context: Context) {
             // （1.0R 跌 37、外弹回背景之上），咱们是浅散的一片（跌 21）。深度
             // 0.06 是用户划的线、不动；把暗环带从 0.85R–R 收窄到 0.95R–R，
             // 同样深度、环变细变利落，贴近参考的形状。
-            float rimDark = smoothstep(R_eff * 0.95, R_eff, dist) * 0.06 * (1.0 - topDarkMask);
+            // 第 103 批（2026-12-01 用户令：按 Henry 视频实测）：边缘左右不对称，
+            // 左边缘利（梯度 22）、右边缘钝（梯度 7）。暗环左侧 ×1.4、右侧 ×0.6，
+            // 左利右钝，深度 0.06 的上限不动。
+            float rimSide = 1.0 + 0.4 * (-normalize(n2).x);
+            float rimDark = smoothstep(R_eff * 0.95, R_eff, dist) * 0.06 * (1.0 - topDarkMask) * rimSide;
             // 小高光：第 52 批移位。旧值（-0.45r/+0.42r）是第 41 批从旧版
             // 抄来的，从没实测过。2026-11-21 另一位审稿人把 210 帧全量完，
             // 指出小高光比代码写得更靠左、更不靠下（-0.6/0.25），但自己
@@ -542,7 +606,10 @@ class DropletGlRenderer(private val context: Context) {
             // 所以从（-0.45, +0.42）移到（-0.65, +0.12）。半径 0.14、峰值 0.70 不变。
             // 第 96 批（2026-11-28 用户令：左亮点——实测）：咱们高出内腔 +104、
             // 参考 +39，峰值 0.60→0.22，预期 +39，跟参考对上。位置不动。
-            vec2 shC = vec2(-0.65, 0.12);
+            // 第 103 批（2026-12-01 用户令：按 Henry 视频实测）：左亮点在
+            // (-0.86,-0.06)（更靠左、略靠上），不是 (-0.65,+0.12)。位置改，
+            // 峰值 0.22 不动。
+            vec2 shC = vec2(-0.86, -0.06);
             vec2 shD = n2 - shC;
             float smallHighlight = exp(-dot(shD, shD) / (0.14 * 0.14) * 1.5) * 0.22;
             // 右侧小亮点：第 68 批。参考 4454 左右边缘各有一个小亮点，
@@ -603,7 +670,7 @@ class DropletGlRenderer(private val context: Context) {
             // 聚光点越亮。我的漫反射（光从左上）不产生这条线，聚光只是个点，
             // 缺的就是这条光路。实现：到高光→聚光线段的距离高斯带，宽 0.35R，
             // 亮度沿线渐强（0.3→1.0），峰值 0.06（约 +15），柔和、不抢戏。
-            vec2 beamA = vec2(0.47, -0.65);
+            vec2 beamA = vec2(0.58, -0.75);
             vec2 beamB = vec2(-0.42, 0.42);
             vec2 beamD = beamB - beamA;
             float beamT = clamp(dot(n2 - beamA, beamD) / dot(beamD, beamD), 0.0, 1.0);
@@ -677,7 +744,9 @@ class DropletGlRenderer(private val context: Context) {
             // 第 96 批（2026-11-28 用户令：左下光带太宽——实测）：笑脸峰值咱们
             // +42、参考 +9–10，系数 0.24 约高四倍，光带才显宽。0.24→0.05，
             // 预期 +9，跟参考对上。底色变淡后内腔会变亮，系数不降笑脸会爆掉。
-            float smileCoeff = 0.05 * (1.0 + 0.20 * vnoise(uTime * 0.5 + 31.0));
+            // 第 103 批（2026-12-01 用户令：按 Henry 视频实测）：笑脸是左下宽亮区
+            // （亮 +20 点），系数 0.05→0.08。
+            float smileCoeff = 0.08 * (1.0 + 0.20 * vnoise(uTime * 0.5 + 31.0));
             // 第 67 批：球和背景太分明——用户指出水滴像个独立的球，跟背景
             // 是分开的。参考 4454 里水滴是透明的：背景透过水滴，带着渐变
             // 和折射，里面比背景略暗，水滴融在背景里。我的里面太均匀、太亮，
@@ -691,46 +760,9 @@ class DropletGlRenderer(private val context: Context) {
             result += vec3(1.0) * (smileBright * smileCoeff + rimBright + highlight + smallHighlight + smallHighlightR + crescent + beam + secondary + bridge + caustic * 0.5);
             result += vec3(1.0, 0.7, 1.0) * fringe;
             result += vec3(0.35, 0.28, 0.55) * bounce;
-            // 涟漪：第 47 批（1:1 复制，用户令）。三点轮流起波，每 45 秒一圈，
-            // 间隔 18/15/12 秒。波从源点沿水滴表面扩散，随距离和时间衰减，
-            // 平时没有。三个源点在边缘，屏幕角：
-            // 左下 135°（2.356 rad），触发 t%15=0；
-            // 右下 45°（0.785 rad），触发 t%15=6；
-            // 左上 225°（-2.356 rad），触发 t%15=11。
-            // 第 51 批：纠正第 50 批的错误“修正”，源点角度用屏幕角（n2.y
-            // 为正 = 屏幕向下），第 47 批的原值（2.356/0.785/-2.356）是对的。
-            // 第 60 批：振幅 0.05→0.15（真机上看不到）。第 62 批：15 秒一圈、
-            // 振幅 0.30（45 秒一圈 5 秒录像容易错过）。
-            // 第 82 批（用户：涟漪不像水波，太宽、太深）：波长 2π/6≈1.05R，
-            // 整颗水滴只有两圈宽环，像同心圆靶子；振幅 0.30 是 30% 亮度起伏，
-            // 太抢。改窄改浅——空间频率 6→14（波长约 0.45R，约四圈半细环），
-            // 时间系数跟着按比例提（2.5→6.0，波前扩散速度不变），振幅 0.30→0.12。
-            // 第 65 批：用户指出涟漪做成了中心放射线——错了。旧写法用 dAng
-            // （到源点的角度差）当距离，相位只跟角度有关、跟半径无关，
-            // 同一角度上所有半径亮度一样，就成了从中心发散的射线。
-            // 涟漪是三个点受力产生的点源波：波前是以源点为圆心的圆，
-            // 向外扩。改成到源点的实际表面距离 d = length(n2 - src)，
-            // 相位 sin(d*14 - dt*6)，波前是绕源点的圆环，越扩越淡。
-            float ripple = 0.0;
-            {
-                vec2 src = vec2(cos(2.356), sin(2.356));
-                float d = length(n2 - src);
-                float dt = mod(uTime - 0.0, 15.0);
-                ripple += sin(d * 14.0 - dt * 6.0) * exp(-d * 1.2) * exp(-dt * 0.7);
-            }
-            {
-                vec2 src = vec2(cos(0.785), sin(0.785));
-                float d = length(n2 - src);
-                float dt = mod(uTime - 6.0, 15.0);
-                ripple += sin(d * 14.0 - dt * 6.0) * exp(-d * 1.2) * exp(-dt * 0.7);
-            }
-            {
-                vec2 src = vec2(cos(-2.356), sin(-2.356));
-                float d = length(n2 - src);
-                float dt = mod(uTime - 11.0, 15.0);
-                ripple += sin(d * 14.0 - dt * 6.0) * exp(-d * 1.2) * exp(-dt * 0.7);
-            }
-            result += vec3(1.0) * ripple * 0.12;
+            // 涟漪：第 103 批（2026-12-01 用户令：单波模型）——旧的连续正弦、
+            // 细圆环、往上加白写法已删。单波事件改在折射处实现（上面 rippleTilt），
+            // 以折射扰动呈现，不再往 result 上加白。
             // 边缘抗锯齿（第 42 批）：R_eff 以内不透明，R_eff→1.02*R_eff 淡出到透明。
             // 这一环里 n2 长度略大于 1、nz=0，折射偏移最大，但只有 2% 宽且在淡出，
             // 看不出错色。
