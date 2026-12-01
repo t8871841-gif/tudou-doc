@@ -424,6 +424,9 @@ class DropletGlRenderer(private val context: Context) {
             // 扰动法线、进而扰动折射（不是往上加白）。三个源点轮流起波，
             // 15 秒一圈，触发 t%15=0/6/11（左下 135°、右下 45°、左上 225°）。
             // 折射只用扰动后的 n2r，笑脸/高光等特征仍用原 n2（不动）。
+            // 第 104 批（2026-12-01 用户反馈：jk-v136 真机“涟漪看不到”）：
+            // 折射扰动太弱（帧间差异均值仅 0.34）。倾斜系数 0.01→0.05、
+            // 波环宽 0.15R→0.20R，让波看得见。
             vec2 rippleTilt = vec2(0.0);
             {
                 vec2 src = vec2(cos(2.356), sin(2.356));
@@ -431,11 +434,11 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 0.0, 15.0);
                 float waveR = 0.7 * dt;
-                float width = 0.15;
+                float width = 0.20;
                 float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.01;
+                rippleTilt += dir * dWdd * 0.05;
             }
             {
                 vec2 src = vec2(cos(0.785), sin(0.785));
@@ -443,11 +446,11 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 6.0, 15.0);
                 float waveR = 0.7 * dt;
-                float width = 0.15;
+                float width = 0.20;
                 float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.01;
+                rippleTilt += dir * dWdd * 0.05;
             }
             {
                 vec2 src = vec2(cos(-2.356), sin(-2.356));
@@ -455,11 +458,11 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 11.0, 15.0);
                 float waveR = 0.7 * dt;
-                float width = 0.15;
+                float width = 0.20;
                 float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.01;
+                rippleTilt += dir * dWdd * 0.05;
             }
             vec2 n2r = n2 + rippleTilt;
             vec2 refractUv = gl_FragCoord.xy / uRes + vec2(n2r.x, -n2r.y) * bend * (1.0 - nz) / uRes;
@@ -515,9 +518,13 @@ class DropletGlRenderer(private val context: Context) {
             // 第 103 批（2026-12-01 用户令：按 Henry 视频实测）：高光中心在
             // (0.58,-0.75)（贴近上边缘、偏右），不是 (0.47,-0.65)。两帧之间
             // 中心挪了 22px（0.13R），游走 0.12→0.15。
+            // 第 104 批（2026-12-01 用户反馈：jk-v136 真机“光斑偏移”）：
+            // 同法复测：Orilo 高光可见质心在 (0.50,-1.02)（贴着上边缘），
+            // 我们在 (0.61,-0.66)，低了约 0.3R、偏右。中心再上移、
+            // 略左收：(0.58,-0.75)→(0.52,-0.88)，光路起点同步改。
             vec2 hlWander = vec2(0.15 * vnoise(uTime * 2.0 + 11.0),
                 0.15 * vnoise(uTime * 1.7 + 23.0));
-            vec2 hlC = vec2(0.58, -0.75) + hlWander;
+            vec2 hlC = vec2(0.52, -0.88) + hlWander;
             vec2 hlD = n2 - hlC;
             float hlAng = -0.698;
             float hlCa = cos(hlAng), hlSa = sin(hlAng);
@@ -670,7 +677,7 @@ class DropletGlRenderer(private val context: Context) {
             // 聚光点越亮。我的漫反射（光从左上）不产生这条线，聚光只是个点，
             // 缺的就是这条光路。实现：到高光→聚光线段的距离高斯带，宽 0.35R，
             // 亮度沿线渐强（0.3→1.0），峰值 0.06（约 +15），柔和、不抢戏。
-            vec2 beamA = vec2(0.58, -0.75);
+            vec2 beamA = vec2(0.52, -0.88);
             vec2 beamB = vec2(-0.42, 0.42);
             vec2 beamD = beamB - beamA;
             float beamT = clamp(dot(n2 - beamA, beamD) / dot(beamD, beamD), 0.0, 1.0);
