@@ -1828,13 +1828,13 @@ class MainActivity : Activity() {
 
     /** D 批·对话区背景图：选过用图库那张（按宽度等比缩小解码，大照片不占满内存），
      * 上面压一层暗色罩子保白字可读；没选过/授权丢了/解不出来就回深空渐变，
-     * 不报错、不弹 toast。第 101 批：这里只管对话区（全屏照片层 + homePanel +
-     * Orilo 对话区背景），再也不碰设置页背景——设置页背景由
-     * refreshSettingsBackground() 独自管，对话图不进设置页。 */
+     * 不报错、不弹 toast。第 102 批：对话图只在贾维斯档下（全屏照片层 +
+     * homePanel 暗罩子）；水滴档下水滴背景和对话框是一体的，不单独设对话图。
+     * 这里再也不碰设置页背景——设置页背景由 refreshSettingsBackground()
+     * 独自管，对话图不进设置页。 */
     private fun refreshDialogueBackground() {
         val iv = dialogueBgImageView ?: return
         refreshSettingsBackground()
-        refreshOriloDialogueBackground()
         // 第 93 批（用户令：自定义背景不压黑）已由 refreshSettingsBackground 接管：
         // 设置页自定义在用时设置页背景置空透出自己的图，这里不再读水滴背景的 key。
         val uriStr = JarvisPrefs.getDialogueBgUri(this)
@@ -1864,7 +1864,6 @@ class MainActivity : Activity() {
                     iv.setImageBitmap(bmp)
                     // Orilo 档下整页是流动液态玻璃底（根布局全屏层，盖在照片层之上），
                     // 照片不显示、homePanel 背景置空，免得暗罩子压住流动底。
-                    // 对话图在水滴档下改贴 Orilo 对话区背景（refreshOriloDialogueBackground）。
                     if (JarvisPrefs.isOriloStyle(this@MainActivity)) {
                         iv.visibility = View.GONE
                     } else {
@@ -1878,72 +1877,6 @@ class MainActivity : Activity() {
                     if (!JarvisPrefs.isOriloStyle(this@MainActivity)) homePanel.background = deepSpaceBackground()
                 }
             }
-        }
-    }
-
-    /** 第 101 批·Orilo 对话区背景：对话图只进对话区。动态水滴档下，对话图
-     * 贴在 Orilo 对话区（oriloChatScroll）的背景上，跟水滴 GL 背景分开——
-     * 设了对话图，对话区就显示对话图，不再透出水滴背景；没设对话图，对话区
-     * 保持透明（透出水滴背景，设计原样）。经典档下不管这里（对话图走全屏
-     * 照片层 + homePanel 暗罩子那路）。对话图在这里单独解一次（跟全屏层那
-     * 路各解各的，互不干扰；解码是一次性的，换图/切风格/启动时才跑）。 */
-    private fun refreshOriloDialogueBackground() {
-        if (!::oriloChatScroll.isInitialized) return
-        if (!JarvisPrefs.isOriloStyle(this)) {
-            // 经典档：Orilo 面板藏着，对话区背景不用管，复位成透明。
-            oriloChatScroll.background = null
-            return
-        }
-        val uriStr = JarvisPrefs.getDialogueBgUri(this)
-        if (uriStr.isBlank()) {
-            // 没设对话图：对话区透明，透出水滴背景（设计原样）。
-            oriloChatScroll.background = null
-            return
-        }
-        val uri = try { Uri.parse(uriStr) } catch (e: Exception) { null }
-        if (uri == null) {
-            oriloChatScroll.background = null
-            return
-        }
-        // 对话区尺寸要等布局完才有，post 到布局后按实测尺寸居中裁切再贴。
-        oriloChatScroll.post {
-            // post 回来时可能已切回经典档或图已清掉，再核对一次。
-            if (!JarvisPrefs.isOriloStyle(this) || JarvisPrefs.getDialogueBgUri(this).isBlank()) {
-                oriloChatScroll.background = null
-                return@post
-            }
-            uiScope.launch(Dispatchers.IO) {
-                val bmp = decodeSampledBitmap(uri, 1080)
-                withContext(Dispatchers.Main) {
-                    if (bmp == null || !JarvisPrefs.isOriloStyle(this@MainActivity) ||
-                        JarvisPrefs.getDialogueBgUri(this@MainActivity).isBlank()) {
-                        oriloChatScroll.background = null
-                        return@withContext
-                    }
-                    val w = oriloChatScroll.width
-                    val h = oriloChatScroll.height
-                    val cropped = if (w > 0 && h > 0) centerCropBitmap(bmp, w, h) else bmp
-                    oriloChatScroll.background = android.graphics.drawable.BitmapDrawable(resources, cropped)
-                }
-            }
-        }
-    }
-
-    /** 第 101 批：把一张图按目标宽高比居中裁切（不拉伸、不留黑边），供 Orilo 对话区背景用。 */
-    private fun centerCropBitmap(src: Bitmap, targetW: Int, targetH: Int): Bitmap {
-        if (targetW <= 0 || targetH <= 0) return src
-        val srcAspect = src.width.toFloat() / src.height.toFloat()
-        val targetAspect = targetW.toFloat() / targetH.toFloat()
-        return if (srcAspect > targetAspect) {
-            // 图太宽：裁左右，留中间。
-            val cropW = (src.height * targetAspect).toInt().coerceAtLeast(1)
-            val x = (src.width - cropW) / 2
-            Bitmap.createBitmap(src, x, 0, cropW, src.height)
-        } else {
-            // 图太高：裁上下，留中间。
-            val cropH = (src.width / targetAspect).toInt().coerceAtLeast(1)
-            val y = (src.height - cropH) / 2
-            Bitmap.createBitmap(src, 0, y, src.width, cropH)
         }
     }
 
@@ -3623,11 +3556,10 @@ class MainActivity : Activity() {
         })
         // 第 90 批：动态水滴档下不藏起来了，改成“水滴背景”区；下面三组
         // （竖屏背景图 / 对话区背景图 / 竖屏舞台模式）只属于贾维斯档。
-        // 第 101 批：对话区背景图不再只属于贾维斯档——水滴档下也要能设，
-        // 不然 Orilo 对话区永远只能透出水滴背景，三处背景就没彻底分开。
+        // 第 102 批：对话图只在贾维斯档下；水滴档下水滴背景和对话框是一体
+        // 的（要么动态动画、要么自定义图），不单独设对话图。
         if (JarvisPrefs.isOriloStyle(this)) {
             buildOriloBgSection(root)
-            buildDialogueBgSection(root)
             return
         }
         portraitBgStatusText = TextView(this).apply {
@@ -3655,7 +3587,7 @@ class MainActivity : Activity() {
             refreshStageModeStatus()
             toast("已恢复默认图")
         })
-        // 第 101 批：对话区背景图抽出来，两档共用（上面水滴档也调它）。
+        // 第 102 批：对话区背景图只在贾维斯档下（抽成单独函数，只这里调它）。
         buildDialogueBgSection(root)
         // 竖屏舞台动态/静态切换：当前模式 + 动画/静态图两项，点中即切换并立即生效。
         stageModeStatusText = TextView(this).apply {
@@ -3673,9 +3605,9 @@ class MainActivity : Activity() {
         })
     }
 
-    /** 第 101 批：对话区背景图（与舞台图分开选）——状态行 + 选图 + 清除（回深空渐变）。
-     * 两档共用：贾维斯档下对话图走全屏照片层 + homePanel 暗罩子；水滴档下对话图
-     * 贴 Orilo 对话区背景。只进对话区，不进设置页、不进水滴背景。 */
+    /** 第 101 批抽出来的对话区背景图（与舞台图分开选）——状态行 + 选图 + 清除（回深空渐变）。
+     * 第 102 批：只在贾维斯档下用（全屏照片层 + homePanel 暗罩子）；水滴档下
+     * 不设对话图（水滴背景和对话框是一体的）。只进对话区，不进设置页、不进水滴背景。 */
     private fun buildDialogueBgSection(root: LinearLayout) {
         dialogueBgStatusText = TextView(this).apply {
             textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
