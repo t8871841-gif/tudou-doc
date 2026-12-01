@@ -450,6 +450,12 @@ class DropletGlRenderer(private val context: Context) {
             // 让法线倾斜，倾斜处反射变亮，波前成一道亮环，跟背景平不平滑
             // 没关系。加 rippleBright：按斜率 |dWdd| 加亮，峰值约 0.21，
             // 跟折射扰动锁在一起走；单波模型、三个源点、触发时间都不动。
+            // 第 108 批（2026-12-01 用户教物理：波峰是单脊、波走不到水滴 2/3 就消失）：
+            // 107 批的 |dWdd| 在波前正中心是 0，两边才亮，亮带中间夹一道黑线；
+            // 亮度改按波高 w 本身，正中心最亮，一道单环，没黑线，系数 0.21
+            // （峰值亮度跟 107 批一样）。环宽 0.20R→0.05R（Orilo 实测约 0.08R）。
+            // 衰减 0.4→1.5：波速 0.7R/秒，走到 1.33R（直径的 2/3，dt=1.9 秒）
+            // 只剩 6%，基本消失。折射倾斜继续用 dWdd（法线跟斜率走），只改亮度项。
             vec2 rippleTilt = vec2(0.0);
             float rippleBright = 0.0;
             {
@@ -458,12 +464,12 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 0.0, 15.0);
                 float waveR = 0.7 * dt;
-                float width = 0.20;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
+                float width = 0.05;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 1.5);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
-                rippleBright += abs(dWdd) * 0.05;
+                rippleBright += w * 0.21;
             }
             {
                 vec2 src = vec2(cos(0.785), sin(0.785));
@@ -471,12 +477,12 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 6.0, 15.0);
                 float waveR = 0.7 * dt;
-                float width = 0.20;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
+                float width = 0.05;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 1.5);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
-                rippleBright += abs(dWdd) * 0.05;
+                rippleBright += w * 0.21;
             }
             {
                 vec2 src = vec2(cos(-2.356), sin(-2.356));
@@ -484,12 +490,12 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 11.0, 15.0);
                 float waveR = 0.7 * dt;
-                float width = 0.20;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 0.4);
+                float width = 0.05;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 1.5);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
-                rippleBright += abs(dWdd) * 0.05;
+                rippleBright += w * 0.21;
             }
             vec2 n2r = n2 + rippleTilt;
             vec2 refractUv = gl_FragCoord.xy / uRes + vec2(n2r.x, -n2r.y) * bend * (1.0 - nz) / uRes;
