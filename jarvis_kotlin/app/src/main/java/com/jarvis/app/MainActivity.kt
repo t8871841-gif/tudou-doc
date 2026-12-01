@@ -1777,12 +1777,17 @@ class MainActivity : Activity() {
     /** 第 99 批·设置页背景：只读设置页自己的 key，跟水滴背景彻底分开。
      * 设置页自定义在用时，设置页背景置空、自定义图从设置页自己的照片层透出来，
      * 不压黑、不加暗罩子；解不出来回深空渐变。没设设置页自定义时照片层藏起，
-     * 设置页背景留给对话那路（对话照片+暗罩，或深空渐变）。 */
+     * 设置页背景留给对话那路（对话照片+暗罩，或深空渐变）。
+     * 第 100 批（2026-12-01 用户报：设置页换图，主界面也跟着变）：照片层是
+     * 根布局上的独立层（index 3，GL 层之上），只在设置页打开时才显示——
+     * 主界面上 homePanel 是透明/半透明的，照片层一亮就盖住 GL 层和对话照片，
+     * 主界面跟着变同一张图。关掉设置页必须把它藏起来，只靠“设置页自定义在用”
+     * 不够，还要看设置页是不是正开着。 */
     private fun refreshSettingsBackground() {
         // 背景与字色同批切换——设置页自定义透出来时字改黑，切回深色底时字恢复。
         refreshSettingsTextColor()
         val sbiv = settingsBgImageView ?: return
-        if (!isSettingsCustomBgActive()) {
+        if (!isSettingsCustomBgActive() || !showingSettings) {
             sbiv.visibility = View.GONE
             sbiv.setImageDrawable(null)
             return
@@ -1802,13 +1807,17 @@ class MainActivity : Activity() {
         uiScope.launch(Dispatchers.IO) {
             val bmp = decodeSampledBitmap(uri, 1080)
             withContext(Dispatchers.Main) {
-                if (bmp != null) {
+                // 第 100 批：解码是异步的，解完时再核对一次——用户可能在解码途中
+                // 关掉了设置页，那时照片层必须保持藏起，不能又亮出来盖住主界面。
+                if (bmp != null && isSettingsCustomBgActive() && showingSettings) {
                     sbiv.setImageBitmap(bmp)
                     sbiv.visibility = View.VISIBLE
                 } else {
                     sbiv.visibility = View.GONE
                     sbiv.setImageDrawable(null)
-                    settingsScroll.background = deepSpaceBackground()
+                    if (isSettingsCustomBgActive() && showingSettings) {
+                        settingsScroll.background = deepSpaceBackground()
+                    }
                 }
             }
         }
@@ -3018,6 +3027,9 @@ class MainActivity : Activity() {
     private fun toggleSettings() {
         showingSettings = !showingSettings
         settingsScroll.visibility = if (showingSettings) View.VISIBLE else View.GONE
+        // 第 100 批：设置页照片层只在设置页打开时显示——开关设置页时重算一次，
+        // 打开时透出设置页自己的图，关掉时立刻藏起，不让它盖住主界面。
+        refreshSettingsBackground()
         if (showingSettings) {
             // 设置页是根布局上的覆盖层，横竖屏都能打开；打开时两套主界面内容都藏起来，WebView 也停渲染。
             contentView.visibility = View.GONE
