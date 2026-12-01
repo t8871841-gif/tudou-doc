@@ -323,10 +323,17 @@ class DropletGlRenderer(private val context: Context) {
             // 从来不是纯椭圆。咱们只有纯 l=2，所以看着生硬。加一股 l=3
             // （三角模态），角度独立游走（种子 47、速率 0.25，不跟 l=2 同步），
             // 振幅 0.008（约 l=2 均方根的六成），把椭圆打破；l=2 两股不动。
-            float ellipAmp = 0.008 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
-            float fastAmp = 0.017 * (2.0 * vnoise(uTime * 2.0 + 9.0) - 1.0);
+            // 第 106 批（2026-12-01 用户令：幅度变化要迅速，咱们的幅度小、缓慢、卡卡的）：
+            // Orilo 的幅度变化是很快的——一会儿大、一会儿小，迅速起伏，
+            // 所以看着活。咱们的幅度小、变得慢，半天才变一下，像一顿一顿的。
+            // 改法：幅度调大（慢股 0.008→0.012、快股 0.017→0.020、l=3
+            // 0.008→0.010）；幅度调制加快（慢股 4.5→8.0、快股 2.0→4.0、
+            // l=3 3.7→6.0），调制深度 0.6→1.0，让幅度起伏更明显、更快；
+            // 轴游走速度不动（轴转慢点没事）。
+            float ellipAmp = 0.012 * (1.0 + 1.0 * vnoise(uTime * 8.0 + 5.0));
+            float fastAmp = 0.020 * (2.0 * vnoise(uTime * 4.0 + 9.0) - 1.0);
             float triAngle = 1.5707963 + 0.60 * vnoise(uTime * 0.25 + 47.0);
-            float triAmp = 0.008 * (1.0 + 0.6 * vnoise(uTime * 3.7 + 61.0));
+            float triAmp = 0.010 * (1.0 + 1.0 * vnoise(uTime * 6.0 + 61.0));
             float ellip = 1.0 + ellipAmp * cos(2.0 * (theta - ellipAngle))
                 + fastAmp * cos(2.0 * (theta - fastAngle))
                 + triAmp * cos(3.0 * (theta - triAngle))
