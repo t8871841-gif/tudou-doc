@@ -443,7 +443,15 @@ class DropletGlRenderer(private val context: Context) {
             // 第 104 批（2026-12-01 用户反馈：jk-v136 真机“涟漪看不到”）：
             // 折射扰动太弱（帧间差异均值仅 0.34）。倾斜系数 0.01→0.05、
             // 波环宽 0.15R→0.20R，让波看得见。
+            // 第 107 批（2026-12-01 用户令：查资料，不靠猜；jk-v138 真机仍看不到）：
+            // 查了 Ripple Reveal / vfx-water-ripple / raindrop 三份资料，根子是：
+            // 涟漪只扰动折射，但背景是平滑渐变，挪 25px 颜色几乎不变，
+            // 所以看不见。资料里显形的办法是波前还要 catch 光：波的斜率
+            // 让法线倾斜，倾斜处反射变亮，波前成一道亮环，跟背景平不平滑
+            // 没关系。加 rippleBright：按斜率 |dWdd| 加亮，峰值约 0.21，
+            // 跟折射扰动锁在一起走；单波模型、三个源点、触发时间都不动。
             vec2 rippleTilt = vec2(0.0);
+            float rippleBright = 0.0;
             {
                 vec2 src = vec2(cos(2.356), sin(2.356));
                 vec2 toFrag = n2 - src;
@@ -455,6 +463,7 @@ class DropletGlRenderer(private val context: Context) {
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
+                rippleBright += abs(dWdd) * 0.05;
             }
             {
                 vec2 src = vec2(cos(0.785), sin(0.785));
@@ -467,6 +476,7 @@ class DropletGlRenderer(private val context: Context) {
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
+                rippleBright += abs(dWdd) * 0.05;
             }
             {
                 vec2 src = vec2(cos(-2.356), sin(-2.356));
@@ -479,6 +489,7 @@ class DropletGlRenderer(private val context: Context) {
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
+                rippleBright += abs(dWdd) * 0.05;
             }
             vec2 n2r = n2 + rippleTilt;
             vec2 refractUv = gl_FragCoord.xy / uRes + vec2(n2r.x, -n2r.y) * bend * (1.0 - nz) / uRes;
@@ -780,12 +791,15 @@ class DropletGlRenderer(private val context: Context) {
             // 第 78 批（用户物理课）：漫反射 diffuse 删掉。diffuse 是实心球的
             // 明暗（朝光面亮、背光面暗），水滴没有这个——水滴只有折射、镜面
             // 高光、聚光。留着它，里面就永远像个塑料球。只留加白光的镜面项。
-            result += vec3(1.0) * (smileBright * smileCoeff + rimBright + highlight + smallHighlight + smallHighlightR + crescent + beam + secondary + bridge + caustic * 0.5);
+            result += vec3(1.0) * (smileBright * smileCoeff + rimBright + highlight + smallHighlight + smallHighlightR + crescent + beam + secondary + bridge + caustic * 0.5 + rippleBright);
             result += vec3(1.0, 0.7, 1.0) * fringe;
             result += vec3(0.35, 0.28, 0.55) * bounce;
             // 涟漪：第 103 批（2026-12-01 用户令：单波模型）——旧的连续正弦、
             // 细圆环、往上加白写法已删。单波事件改在折射处实现（上面 rippleTilt），
-            // 以折射扰动呈现，不再往 result 上加白。
+            // 以折射扰动呈现。
+            // 第 107 批：折射扰动在平滑背景上看不见（查资料结论），波前亮度
+            // rippleBright 按斜率 |dWdd| 加亮，已加进上面那行亮特征里，
+            // 跟折射扰动锁在一起走。
             // 边缘抗锯齿（第 42 批）：R_eff 以内不透明，R_eff→1.02*R_eff 淡出到透明。
             // 这一环里 n2 长度略大于 1、nz=0，折射偏移最大，但只有 2% 宽且在淡出，
             // 看不出错色。
