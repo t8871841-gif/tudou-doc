@@ -12,6 +12,10 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    # 汉方唐鉴已移入 hanfang-tangjian/：所有 run 步骤默认在该目录执行
+    defaults:
+      run:
+        working-directory: hanfang-tangjian
     steps:
       - uses: actions/checkout@v4
 
@@ -95,6 +99,6 @@ jobs:
       - name: Publish Release
         uses: ncipollo/release-action@v1
         with:
-          artifacts: "artifacts/*.apk"
+          artifacts: "hanfang-tangjian/artifacts/*.apk"
           generateReleaseNotes: true
           token: ${{ github.token }}

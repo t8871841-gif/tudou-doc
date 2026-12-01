@@ -41,6 +41,10 @@ jobs:
     name: Build release APK
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    # 汉方唐鉴已移入 hanfang-tangjian/：所有 run 步骤默认在该目录执行
+    defaults:
+      run:
+        working-directory: hanfang-tangjian
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -176,15 +180,17 @@ jobs:
           name: ${{ github.ref_name }}
           tag_name: ${{ github.ref_name }}
           # 与 tag 同名的 release note；上一步已把 SHA-256 校验段追加进 .body.md
-          body_path: release_notes/${{ github.ref_name }}.body.md
+          body_path: hanfang-tangjian/release_notes/${{ github.ref_name }}.body.md
           fail_on_unmatched_files: false
           files: |
-            build/app/outputs/flutter-apk/*.apk
+            hanfang-tangjian/build/app/outputs/flutter-apk/*.apk
 
       # 同步到 Gitee：推 tag/master + 建或更新同名发行版 + 上传同样 4 个 APK。
       # 未配置 GITEE_TOKEN 时脚本自行跳过（不会让本次 release 变红）。
       # 配置：Gitee 私人令牌（勾 projects）→ GitHub 仓库 Settings → Secrets → 新建 GITEE_TOKEN
+      # 脚本在仓库根目录 .github/scripts/，用绝对路径调用；它按当前目录
+      #（hanfang-tangjian/）找 build/... 与 release_notes/...，与本 job 的 working-directory 一致。
       - name: Mirror tag & release to Gitee
         env:
           GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}
-        run: python3 .github/scripts/gitee_release.py
+        run: python3 ${{ github.workspace }}/.github/scripts/gitee_release.py
