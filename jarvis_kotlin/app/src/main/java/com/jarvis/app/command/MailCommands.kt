@@ -67,7 +67,9 @@ object MailCommands {
 
     private fun fmtDate(d: Date?): String = if (d == null) "" else fmtTime(d.time)
 
-    private fun addrText(addrs: Array<javax.mail.Address>?): String =
+    // out 投影：调用方传的可能是 Array<InternetAddress> 或 Java 的 Address[]
+    //（toAddrs 是 if 两支的公共超类型 Array<out Address!>），只读不写。
+    private fun addrText(addrs: Array<out javax.mail.Address>?): String =
         addrs?.joinToString("，") { (it as? InternetAddress)?.address ?: it.toString() } ?: ""
 
     // ---- 时间解析（yyyy-MM-dd HH:mm[:ss]，本机时区；日期可只写到日） ----
