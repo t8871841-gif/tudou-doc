@@ -61,8 +61,11 @@ import androidx.core.content.FileProvider
 import androidx.webkit.WebViewAssetLoader
 import com.jarvis.app.asr.OfflineAsr
 import com.jarvis.app.asr.OfflineAsrSession
+import com.jarvis.app.asr.VoiceNoteRecorder
 import com.jarvis.app.brain.SpeechMood
 import com.jarvis.app.brain.ToolApproval
+import com.jarvis.app.command.MemoCommands
+import com.jarvis.app.command.VoiceNoteProcessor
 import com.jarvis.app.hud.GradientLayerView
 import com.jarvis.app.hud.HudPalette
 import com.jarvis.app.local.LocalLlm
@@ -204,6 +207,21 @@ class MainActivity : Activity() {
     // refreshToolApprovalRows() 在打开页时（与每次点按后）重算。
     private val toolApprovalModeViews = mutableMapOf<String, TextView>()
     private lateinit var toolApprovalSummaryView: TextView
+    // 第 112 批：语音纪要页的状态——页是启动时建一次的，录音状态与最近备忘
+    // 存在这里，refreshVoiceNoteRows() 在打开页时（与每次处理完后）重算；
+    // 计时刷新是 Handler 每 500ms 推一次，只在录音中跑。
+    private lateinit var voiceNoteStatusView: TextView
+    private lateinit var voiceNoteResultView: TextView
+    private lateinit var voiceNoteMemoList: LinearLayout
+    private var voiceNoteRecordButton: Button? = null
+    private val voiceNoteTimerRunnable = object : Runnable {
+        override fun run() {
+            if (!::voiceNoteStatusView.isInitialized) return
+            if (!VoiceNoteRecorder.isRecording()) return
+            voiceNoteStatusView.text = "录音中 ${fmtVoiceNoteElapsed(VoiceNoteRecorder.elapsedMs())} · 电平 ${(VoiceNoteRecorder.level() * 100).toInt()}%"
+            main.postDelayed(this, 500)
+        }
+    }
 
     // 竖屏舞台动态/静态（设置「主界面」）：模式状态行 + 静图状态行，字段化以便
     // onActivityResult 与 openSettingsPage 都能刷新（设置页只建一次，状态行不跟着重建）。
@@ -3109,6 +3127,7 @@ class MainActivity : Activity() {
             Triple("⏰", "晨报与出发提醒", { v -> buildBriefSection(v) }),
             Triple("📋", "操作审计", { v -> buildAuditSection(v) }),
             Triple("🛡️", "工具审批", { v -> buildToolApprovalSection(v) }),
+            Triple("🎙️", "语音纪要", { v -> buildVoiceNoteSection(v) }),
             Triple("ℹ️", "关于", { v -> buildAboutSection(v) })
         )
         for ((icon, title, builder) in pages) {
@@ -3140,6 +3159,7 @@ class MainActivity : Activity() {
         }
         if (title == "Shizuku 配对") refreshShizukuStatus()
         if (title == "工具审批") refreshToolApprovalRows()
+        if (title == "语音纪要") refreshVoiceNoteRows()
     }
 
     private fun closeSettingsPage() {
@@ -3224,6 +3244,122 @@ class MainActivity : Activity() {
             }
         }
         toolApprovalSummaryView.text = "自动放行 $auto 个 · 每次确认 $ask 个 · 拒绝 $deny 个"
+    }
+
+    /** 第 112 批：语音纪要页（FoneClaw 语音纪要插件 + memo_* 工具的录音入口）。
+     * 录音 → 离线转写 → 模型出摘要+章节 → 存成备忘。页是启动时建一次的，
+     * 状态由 refreshVoiceNoteRows() 在打开页时（与每次处理完后）重算；
+     * 录音中每 500ms 推一次计时/电平，停录后才跑转写（转写与摘要都在后台线程）。
+     * 录音状态存在 VoiceNoteRecorder 单例里，页关了再开也不丢；退出设置页
+     * 不停录——录音是独立的，想停回来点停止就行。 */
+    private fun buildVoiceNoteSection(root: LinearLayout) {
+        root.addView(TextView(this).apply {
+            text = "语音纪要"; textSize = 18f; setTextColor(Color.WHITE); setPadding(0, dp(24), 0, dp(8))
+        })
+        root.addView(TextView(this).apply {
+            text = "点开始录音，对着手机说话；点停止后自动转写、让模型整理出摘要和章节、存成一条备忘。录音是离线识别，不用联网；摘要走聊天模型。"; textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
+        })
+        voiceNoteStatusView = TextView(this).apply {
+            text = "没在录音"; textSize = 14f; setTextColor(HudPalette.ICE); setPadding(0, dp(12), 0, 0)
+        }
+        root.addView(voiceNoteStatusView)
+        val recordButton = btn(if (VoiceNoteRecorder.isRecording()) "停止并整理" else "开始录音") {
+            onVoiceNoteRecordClick()
+        }
+        voiceNoteRecordButton = recordButton
+        root.addView(recordButton)
+        voiceNoteResultView = TextView(this).apply {
+            textSize = 14f; setTextColor(HudPalette.ICE); setPadding(0, dp(12), 0, 0)
+        }
+        root.addView(voiceNoteResultView)
+        root.addView(sectionTitle("最近的备忘"))
+        voiceNoteMemoList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(voiceNoteMemoList)
+        refreshVoiceNoteRows()
+    }
+
+    /** 语音纪要页的录音按钮：开始/停止切换。停止后在后台跑转写+摘要+存备忘，
+     * 结果回来进对话（addBubble + 朗读，与晨报/提醒通知同款）。 */
+    private fun onVoiceNoteRecordClick() {
+        if (VoiceNoteRecorder.isRecording()) {
+            voiceNoteRecordButton?.isEnabled = false
+            voiceNoteStatusView.text = "正在停录…"
+            main.removeCallbacks(voiceNoteTimerRunnable)
+            val file = VoiceNoteRecorder.stop()
+            voiceNoteRecordButton?.text = "开始录音"
+            if (file == null) {
+                voiceNoteStatusView.text = "没录到声音"
+                voiceNoteRecordButton?.isEnabled = true
+                return
+            }
+            voiceNoteStatusView.text = "正在转写…"
+            VoiceNoteProcessor.process(this, file) { result ->
+                runOnUiThread {
+                    voiceNoteStatusView.text = "已整理完"
+                    voiceNoteResultView.text = result
+                    addBubble(result, mine = false)
+                    if (!JarvisPrefs.isMuted(this)) {
+                        com.jarvis.app.tts.TtsRouter.speak(this, result, onStart = {}, onDone = {})
+                    }
+                    voiceNoteRecordButton?.isEnabled = true
+                    refreshVoiceNoteRows()
+                }
+            }
+            return
+        }
+        // 开始录音：先看录音权限，没给就申请（6205），给了再点一次开始。
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 6205)
+            toast("先给录音权限，给了再点一次开始录音")
+            return
+        }
+        // 电平回调在录音线程，只记数；界面刷新由计时 Runnable 每 500ms 推。
+        val err = VoiceNoteRecorder.start(this) { _: Float -> }
+        if (err != null) {
+            voiceNoteStatusView.text = "录音没开始：$err"
+            return
+        }
+        voiceNoteRecordButton?.text = "停止并整理"
+        voiceNoteStatusView.text = "录音中 00:00 · 电平 0%"
+        main.post(voiceNoteTimerRunnable)
+    }
+
+    /** 重算语音纪要页：录音状态行、最近 10 条备忘（点一行看全文）。页未建好时直接返回。 */
+    private fun refreshVoiceNoteRows() {
+        if (!::voiceNoteStatusView.isInitialized) return
+        if (!VoiceNoteRecorder.isRecording()) {
+            voiceNoteStatusView.text = "没在录音"
+            voiceNoteRecordButton?.text = "开始录音"
+        }
+        uiScope.launch(Dispatchers.IO) {
+            val memos = MemoCommands.recentMemos(this@MainActivity, 10)
+            withContext(Dispatchers.Main) {
+                if (!::voiceNoteMemoList.isInitialized) return@withContext
+                voiceNoteMemoList.removeAllViews()
+                if (memos.isEmpty()) {
+                    voiceNoteMemoList.addView(TextView(this@MainActivity).apply {
+                        text = "还没有备忘，录一段就有"; textSize = 14f; setTextColor(0xB3FFFFFF.toInt())
+                    })
+                    return@withContext
+                }
+                for (m in memos) {
+                    val row = TextView(this@MainActivity).apply {
+                        text = "「${m.title}」— ${m.content.replace("\n", " ").take(30)}（${if (m.status == "done") "已完成" else "进行中"}）"
+                        textSize = 14f; setTextColor(HudPalette.ICE)
+                        setPadding(dp(8), dp(10), dp(8), dp(10))
+                    }
+                    row.setOnClickListener {
+                        voiceNoteResultView.text = "「${m.title}」\n${m.content}"
+                    }
+                    voiceNoteMemoList.addView(row)
+                }
+            }
+        }
+    }
+
+    private fun fmtVoiceNoteElapsed(ms: Long): String {
+        val s = (ms / 1000).toInt()
+        return "%02d:%02d".format(s / 60, s % 60)
     }
 
     /** 关于页（2026-10-24 用户定）：上一张 Jarvis 金属字图标放大展示。 */
@@ -4664,6 +4800,11 @@ class MainActivity : Activity() {
         if (action == "show_input") {
             if (showInput) hideInputRow() else showInputRow()
         }
+        // 第 112 批：语音纪要——LocalCommands 的「录一段纪要」/「语音纪要」指令
+        // 经 EXTRA_ACTION 进来，直接进设置页的语音纪要页（页已建好，打开即刷新）。
+        if (action == "voice_note") {
+            openSettingsPage("语音纪要")
+        }
         // 批六：点开晨报/提醒/出发提醒的通知 → 正文进对话并朗读（静音时只显示）
         if (action == "morning_brief" || action == "reminder") {
             val body = intent.getStringExtra(EXTRA_TEXT).orEmpty()
@@ -4786,6 +4927,14 @@ class MainActivity : Activity() {
             toast(
                 if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) "写通讯录权限已给，新建联系人能用了"
                 else "没给写通讯录权限，新建联系人用不了"
+            )
+        }
+        // 第 112 批：6205——语音纪要录音（RECORD_AUDIO）。只报结果，不自动开始
+        // 录音——权限回来时页可能已经不在前台，用户再点一次开始就是。
+        if (requestCode == 6205) {
+            toast(
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) "录音权限已给，再点一次开始录音"
+                else "没给录音权限，语音纪要录不了"
             )
         }
         if (showingSettings) refresh()

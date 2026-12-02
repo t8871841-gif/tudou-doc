@@ -10,6 +10,7 @@ import android.os.Looper
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
 import com.jarvis.app.AuditLog
+import com.jarvis.app.MainActivity
 import com.jarvis.app.device.CallState
 import com.jarvis.app.task.ShizukuHelper
 import java.util.concurrent.Executors
@@ -82,6 +83,8 @@ object LocalCommands {
     private val CALL_WITH_NAME = Regex("^$POLITE_PREFIX_GROUP(?:打电话给|打个电话给|拨电话给|拨打|呼叫)\\s*(.+)$")
     private val CALL_GIVE = Regex("^${POLITE_PREFIX_GROUP}给\\s*(.+?)\\s*(?:打电话|打个电话|拨电话)$")
     private val CALL_BARE = Regex("^(?:打电话|拨电话|拨号)$")
+    // 第 112 批：语音纪要——整句精确匹配才认，别把“语音纪要是什么”这类问句吞了。
+    private val VOICE_NOTE = Regex("^(?:录一段纪要|录个纪要|录语音纪要|开始录纪要|语音纪要|打开语音纪要)$")
     private val OPEN_APP = Regex("^$POLITE_PREFIX_GROUP(?:打开|开启|启动|进入)\\s*(.+)$")
     private val CLOSE_APP = Regex("^$POLITE_PREFIX_GROUP(?:关闭|关掉|退出)\\s*(.+)$")
     private val CLOSE_APP_BA = Regex("^${POLITE_PREFIX_GROUP}把\\s*(.+?)\\s*(?:关了|关掉|关闭)$")
@@ -129,6 +132,20 @@ object LocalCommands {
         if (CalendarCommands.tryHandle(ctx, t, speak)) return true
         // 复制自 Andee config/ScenePresets：场景进入/退出/新建/采用预设（SceneCommands）。
         if (SceneCommands.tryHandle(ctx, t, speak)) return true
+
+        // 第 112 批：语音纪要——「录一段纪要」「语音纪要」打开录音页。MainActivity
+        // 经 EXTRA_ACTION 进来（与 assist / show_input 同款），录音/转写/摘要
+        // 在那页里做；这里只负责打开页、回一句话。
+        if (VOICE_NOTE.matches(t)) {
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_ACTION, "voice_note")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            AuditLog.append(ctx, "本地指令", "语音纪要", "已打开语音纪要页")
+            main.post { speak("打开了语音纪要，点开始录音就能录") }
+            return true
+        }
 
         // 全息拆解指令（7 台内置拆解机）：「拆解一台汽车发动机」「拆解变速箱」「收起拆解」。
         // 走 HUD 的 machineCommand，不进大模型；图已随包内置（holo/ + figure-raptor.html）。

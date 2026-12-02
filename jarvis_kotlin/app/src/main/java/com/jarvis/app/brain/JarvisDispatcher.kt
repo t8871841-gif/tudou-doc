@@ -9,6 +9,7 @@ import androidx.core.content.ContextCompat
 import com.jarvis.app.command.CommunicationCommands
 import com.jarvis.app.command.DeviceCommands
 import com.jarvis.app.command.LocalCommands
+import com.jarvis.app.command.MemoCommands
 import com.jarvis.app.device.DeviceActionsController
 import com.jarvis.app.net.ToolSchemas
 import com.jarvis.app.screen.ScreenController
@@ -30,8 +31,9 @@ import org.json.JSONObject
  *
  * Andee 那边这个口子是 2123 行的 CommandDispatcher（场景、保险库、会议、
  * 机器狗、集市、ChatHistory 折叠、Scheduler 待办全在里面）；Jarvis 不需要
- * 那套——大脑真正调得到的只有工具表里的 33 个手机操作
- * （ToolSchemas.all()，第 110 批从 29 个加到 33 个），把那 2123 行搬过来等于把半个 Andee 也搬过来，
+ * 那套——大脑真正调得到的只有工具表里的 39 个手机操作
+ * （ToolSchemas.all()，第 110 批从 29 个加到 33 个，第 112 批加备忘录
+ * 六个到 39 个），把那 2123 行搬过来等于把半个 Andee 也搬过来，
  * 所以这里只留路由表。手本身（ScreenController / DeviceActionsController）
  * 是 Andee 原版，一行没改。
  *
@@ -367,6 +369,41 @@ class JarvisDispatcher(
                 if (sto.has("error")) "存储读不到"
                 else "存储：可用 ${sto.optDouble("avail_gb")} GB / 总共 ${sto.optDouble("total_gb")} GB"
             }
+            // 第 112 批：FoneClaw 备忘录工具（memo_* 六个，目录 1:1）。
+            "memo.create" -> MemoCommands.createMemo(
+                ctx,
+                title = args.optString("title"),
+                content = args.optString("content"),
+                tags = args.optString("tags"),
+                reminderAtMillis = args.optLong("reminderAtMillis", 0L),
+            )
+            "memo.list" -> MemoCommands.listMemos(
+                ctx,
+                status = args.optString("status", "active"),
+                limit = args.optInt("limit", 20),
+            )
+            "memo.search" -> MemoCommands.searchMemos(
+                ctx,
+                keyword = args.optString("keyword"),
+                status = args.optString("status", "active"),
+                limit = args.optInt("limit", 20),
+            )
+            "memo.update" -> MemoCommands.updateMemo(
+                ctx,
+                id = args.optLong("id", 0L),
+                title = args.optString("title"),
+                content = args.optString("content"),
+                tags = args.optString("tags"),
+                status = args.optString("status"),
+                reminderAtMillis = args.optLong("reminderAtMillis", 0L),
+                clearReminder = args.optBoolean("clearReminder", false),
+            )
+            "memo.delete" -> MemoCommands.deleteMemo(ctx, id = args.optLong("id", 0L))
+            "memo.mark_done" -> MemoCommands.markDone(
+                ctx,
+                id = args.optLong("id", 0L),
+                done = args.optBoolean("done", true),
+            )
             // Jarvis 里没有对应的执行器：如实报不支持，让模型换路线，不要假装做了。
             "device.steps" ->
                 "$method 在 Jarvis 里暂不支持（没有对应的执行器），换一条路线做这件事"

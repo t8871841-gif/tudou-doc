@@ -7,9 +7,10 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [MemoryItem::class], version = 2, exportSchema = false)
+@Database(entities = [MemoryItem::class, MemoItem::class], version = 3, exportSchema = false)
 abstract class MemoryDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
+    abstract fun memoDao(): MemoDao
 
     companion object {
         @Volatile
@@ -28,6 +29,25 @@ abstract class MemoryDatabase : RoomDatabase() {
             }
         }
 
+        // 第 112 批·迁移 2→3：新增 jarvis_memos 表（备忘录）。纯加表，不动旧数据；
+        // 建表语句须与 MemoItem 逐字对应（列名/类型/NOT NULL/主键自增），否则 Room
+        // 打开数据库校验表结构时报迁移未正确处理而崩溃。
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `jarvis_memos` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`content` TEXT NOT NULL, " +
+                        "`tags` TEXT NOT NULL, " +
+                        "`status` TEXT NOT NULL, " +
+                        "`reminderAtMillis` INTEGER, " +
+                        "`createdAt` INTEGER NOT NULL, " +
+                        "`updatedAt` INTEGER NOT NULL)"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): MemoryDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -35,7 +55,7 @@ abstract class MemoryDatabase : RoomDatabase() {
                     MemoryDatabase::class.java,
                     "jarvis_memory.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                 INSTANCE = instance
                 instance

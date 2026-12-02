@@ -62,6 +62,9 @@ object ToolApproval {
         "device.contacts" to Risk.SENSITIVE_READ,
         "device.call_log" to Risk.SENSITIVE_READ,
         "device.sms.list" to Risk.SENSITIVE_READ,
+        // 第 112 批：备忘录——查/搜是读本地用户数据，SENSITIVE_READ。
+        "memo.list" to Risk.SENSITIVE_READ,
+        "memo.search" to Risk.SENSITIVE_READ,
         // DEVICE_CONTROL：改本机状态——FoneClaw 目录里都是 Require approval。
         "screen.type" to Risk.DEVICE_CONTROL,
         "screen.global" to Risk.DEVICE_CONTROL,
@@ -70,12 +73,18 @@ object ToolApproval {
         "device.brightness" to Risk.DEVICE_CONTROL,
         "device.open_url" to Risk.DEVICE_CONTROL,
         "device.alarm" to Risk.DEVICE_CONTROL,
+        // 第 112 批：备忘录——建/改/标完成是改本机状态，DEVICE_CONTROL。
+        "memo.create" to Risk.DEVICE_CONTROL,
+        "memo.update" to Risk.DEVICE_CONTROL,
+        "memo.mark_done" to Risk.DEVICE_CONTROL,
         // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
         "screen.submit_input" to Risk.EXTERNAL_EFFECT,
         "device.dial" to Risk.EXTERNAL_EFFECT,
         "device.sms.send" to Risk.EXTERNAL_EFFECT,
         "device.contacts.create" to Risk.EXTERNAL_EFFECT,
-        // DESTRUCTIVE：删数据——Jarvis 现有 33 个工具里没有，留给以后。
+        // DESTRUCTIVE：删数据——第 112 批之前 Jarvis 没有这类工具。
+        // 第 112 批：备忘录删除（软删除也是删）是第一个 DESTRUCTIVE。
+        "memo.delete" to Risk.DESTRUCTIVE,
     )
 
     fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ

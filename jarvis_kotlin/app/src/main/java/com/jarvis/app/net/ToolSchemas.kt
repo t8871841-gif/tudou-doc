@@ -628,6 +628,74 @@ object ToolSchemas {
             required = emptyList(),
             props = emptyMap<String, JSONObject>(),
         ),
+        // 第 112 批：FoneClaw 备忘录工具（memo_* 六个，目录 1:1）。
+        tool(
+            name = "memo_create",
+            method = "memo.create",
+            description = "Create a user-visible local memo, note, or task record. Use when the user explicitly wants the content kept as a memo or actionable note. Title is optional (derived from the content when omitted). Do not use this to save or query assistant-managed user profile memory such as preferences, identity, relationships, or response style.",
+            required = listOf("content"),
+            props = mapOf(
+                "title" to prop("string", "Memo title. Omit to auto-derive it from the content."),
+                "content" to prop("string", "Memo content."),
+                "tags" to prop("string", "Comma-separated tags. Omit for none."),
+                "reminderAtMillis" to prop("integer", "Reminder time as epoch milliseconds. Omit when no reminder is wanted."),
+            ),
+        ),
+        tool(
+            name = "memo_list",
+            method = "memo.list",
+            description = "List user-visible local memo records. status can be active, done, archived, or all (default active). Do not use this to answer what the assistant remembers about the user, user profile preferences, or conversation history. An empty result means only that no matching local memos exist; it does not mean that no user profile memory exists.",
+            required = emptyList(),
+            props = mapOf(
+                "status" to propEnum("Which memos: active, done, archived, or all. Default active.", listOf("active", "done", "archived", "all")),
+                "limit" to prop("integer", "Max memos to return. Default 20.", default = 20),
+            ),
+        ),
+        tool(
+            name = "memo_search",
+            method = "memo.search",
+            description = "Search user-visible local memos by keyword in title, content, or tags. status can be active, done, archived, or all (default active). Do not use this to search assistant-managed user profile memory or conversation history. An empty result describes only the local memo store.",
+            required = listOf("keyword"),
+            props = mapOf(
+                "keyword" to prop("string", "Keyword to search for."),
+                "status" to propEnum("Which memos: active, done, archived, or all. Default active.", listOf("active", "done", "archived", "all")),
+                "limit" to prop("integer", "Max memos to return. Default 20.", default = 20),
+            ),
+        ),
+        tool(
+            name = "memo_update",
+            method = "memo.update",
+            description = "Update a local memo by id. Search/list memos first when the user describes the target in natural language, and pass known target details with the changed fields. Blank title/content/tags keep existing values. status must be active, done, or archived when given. reminderAtMillis replaces the reminder when > 0; clearReminder=true clears it.",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("integer", "Memo id, from an earlier memo_list / memo_search result."),
+                "title" to prop("string", "New title. Blank keeps the old one."),
+                "content" to prop("string", "New content. Blank keeps the old one."),
+                "tags" to prop("string", "New comma-separated tags. Blank keeps the old ones."),
+                "status" to propEnum("New status: active, done, or archived.", listOf("active", "done", "archived")),
+                "reminderAtMillis" to prop("integer", "New reminder time as epoch milliseconds. Ignored unless > 0."),
+                "clearReminder" to prop("boolean", "true = clear the reminder. Default false.", default = false),
+            ),
+        ),
+        tool(
+            name = "memo_delete",
+            method = "memo.delete",
+            description = "Soft-delete a local memo by id (moves it to archived — the row stays and can still be listed with status=archived or all). Search/list memos first when the user describes the target in natural language so the target id/title is known.",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("integer", "Memo id, from an earlier memo_list / memo_search result."),
+            ),
+        ),
+        tool(
+            name = "memo_mark_done",
+            method = "memo.mark_done",
+            description = "Mark a local memo as done (done=true) or back to active (done=false) by id.",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("integer", "Memo id, from an earlier memo_list / memo_search result."),
+                "done" to prop("boolean", "true = done, false = back to active. Default true.", default = true),
+            ),
+        ),
     )
 
     /** Lookup: given a tool name, return the method string the dispatcher routes on. */
