@@ -22,7 +22,7 @@ import com.jarvis.app.net.ToolSchemas
  * 存法：JarvisPrefs 里每工具一个 key（approval_<method>），值
  * "auto"/"ask"/"deny"；没存 = 按风险默认。清掉就是恢复默认。
  *
- * [RISK] 是 33 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
+ * [RISK] 是 99 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
  * Andee 独有的工具按同一套定义分级（只读无副作用=LOW；读隐私数据=
  * SENSITIVE_READ；改本机状态=DEVICE_CONTROL；对外生效=EXTERNAL_EFFECT；
  * 删数据=DESTRUCTIVE）。新工具加进 ToolSchemas 必须先补这一行；
@@ -58,6 +58,14 @@ object ToolApproval {
         // 第 113 批：邮件账号列表是 LOW（目录原话）；mail_list 在 Jarvis
         // 里按 SENSITIVE_READ 分级（读私人邮件内容，不是无隐私的只读）。
         "mail.account_list" to Risk.LOW,
+        // 第 114 批：设备控制——只读状态类是 LOW（目录原话）。
+        "device.bluetooth.state" to Risk.LOW,
+        "device.time" to Risk.LOW,
+        "device.dnd.status" to Risk.LOW,
+        "device.flashlight.status" to Risk.LOW,
+        "device.permission_status" to Risk.LOW,
+        "device.settings.status" to Risk.LOW,
+        "device.volume.status" to Risk.LOW,
         // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
         "screen.screenshot" to Risk.SENSITIVE_READ,
         "device.apps" to Risk.SENSITIVE_READ,
@@ -74,6 +82,18 @@ object ToolApproval {
         "calendar.list_calendars" to Risk.SENSITIVE_READ,
         "calendar.list_events" to Risk.SENSITIVE_READ,
         "calendar.search" to Risk.SENSITIVE_READ,
+        // 第 114 批：蓝牙设备清单、应用审计、Wi-Fi 扫描/状态/已保存网络
+        // 是读隐私数据（目录原话；Wi-Fi 扫描结果能定位）。
+        "device.bluetooth.connected" to Risk.SENSITIVE_READ,
+        "device.bluetooth.nearby" to Risk.SENSITIVE_READ,
+        "device.bluetooth.paired" to Risk.SENSITIVE_READ,
+        "device.audit.activity" to Risk.SENSITIVE_READ,
+        "device.audit.permissions" to Risk.SENSITIVE_READ,
+        "device.audit.sensitive" to Risk.SENSITIVE_READ,
+        "device.audit.hidden" to Risk.SENSITIVE_READ,
+        "device.wifi.configured" to Risk.SENSITIVE_READ,
+        "device.wifi.scan" to Risk.SENSITIVE_READ,
+        "device.wifi.status" to Risk.SENSITIVE_READ,
         // DEVICE_CONTROL：改本机状态——FoneClaw 目录里都是 Require approval。
         "screen.type" to Risk.DEVICE_CONTROL,
         "screen.global" to Risk.DEVICE_CONTROL,
@@ -93,6 +113,38 @@ object ToolApproval {
         "calendar.create" to Risk.DEVICE_CONTROL,
         "calendar.update" to Risk.DEVICE_CONTROL,
         "calendar.open" to Risk.DEVICE_CONTROL,
+        // 第 114 批：设备控制——闹钟页、蓝牙开关/配对、勿扰、手电筒、
+        // 设置项开关/设置页打开、音量、Wi-Fi 开关/连/断是改本机状态
+        // （目录原话都是 DEVICE_CONTROL）。
+        "device.alarm.modify" to Risk.DEVICE_CONTROL,
+        "device.bluetooth.pair" to Risk.DEVICE_CONTROL,
+        "device.bluetooth.close" to Risk.DEVICE_CONTROL,
+        "device.bluetooth.open" to Risk.DEVICE_CONTROL,
+        "device.dnd.policy_settings" to Risk.DEVICE_CONTROL,
+        "device.dnd.set" to Risk.DEVICE_CONTROL,
+        "device.flashlight.set" to Risk.DEVICE_CONTROL,
+        "device.flashlight.toggle" to Risk.DEVICE_CONTROL,
+        "device.settings.open_battery_optimization" to Risk.DEVICE_CONTROL,
+        "device.settings.open_battery_saver" to Risk.DEVICE_CONTROL,
+        "device.settings.open_date_time" to Risk.DEVICE_CONTROL,
+        "device.settings.open_hotspot" to Risk.DEVICE_CONTROL,
+        "device.settings.open_location" to Risk.DEVICE_CONTROL,
+        "device.settings.set_auto_rotate" to Risk.DEVICE_CONTROL,
+        "device.settings.set_brightness" to Risk.DEVICE_CONTROL,
+        "device.settings.set_eye_comfort" to Risk.DEVICE_CONTROL,
+        "device.settings.set_font_scale" to Risk.DEVICE_CONTROL,
+        "device.settings.set_haptic" to Risk.DEVICE_CONTROL,
+        "device.settings.set_screen_timeout" to Risk.DEVICE_CONTROL,
+        "device.settings.set_touch_sounds" to Risk.DEVICE_CONTROL,
+        "device.settings.set_user_rotation" to Risk.DEVICE_CONTROL,
+        "device.volume.adjust" to Risk.DEVICE_CONTROL,
+        "device.volume.set_all_muted" to Risk.DEVICE_CONTROL,
+        "device.volume.set_ringer" to Risk.DEVICE_CONTROL,
+        "device.volume.set_stream" to Risk.DEVICE_CONTROL,
+        "device.volume.set_stream_muted" to Risk.DEVICE_CONTROL,
+        "device.wifi.connect" to Risk.DEVICE_CONTROL,
+        "device.wifi.disconnect" to Risk.DEVICE_CONTROL,
+        "device.wifi.set_enabled" to Risk.DEVICE_CONTROL,
         // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
         "screen.submit_input" to Risk.EXTERNAL_EFFECT,
         "device.dial" to Risk.EXTERNAL_EFFECT,
@@ -106,6 +158,8 @@ object ToolApproval {
         // 第 113 批：删邮件、删日程。
         "mail.delete" to Risk.DESTRUCTIVE,
         "calendar.delete" to Risk.DESTRUCTIVE,
+        // 第 114 批：忘掉已保存的 Wi-Fi 网络（目录原话：DESTRUCTIVE）。
+        "device.wifi.forget" to Risk.DESTRUCTIVE,
     )
 
     fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ

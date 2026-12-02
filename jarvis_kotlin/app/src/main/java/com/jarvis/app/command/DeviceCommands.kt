@@ -21,6 +21,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.StatFs
+import android.provider.AlarmClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvis.app.AuditLog
@@ -760,5 +761,109 @@ object DeviceCommands {
         } catch (e: Exception) {
             speak("静音没切成：${e.message}")
         }
+    }
+
+    // ---------- 第 114 批：FoneClaw 手电筒 / 勿扰 / 闹钟工具 ----------
+    // 语音版（上面）用 speak 回调回报；工具层把同一份实现包一层，收成
+    // 返回字符串，不另写一套开关逻辑（手电筒的开关状态只有 torchOn 一份）。
+
+    /** 手电筒开/关（工具版）：复用上面的 setTorch（含相机占用判断）。 */
+    fun torchSetTool(ctx: Context, on: Boolean): String {
+        var result = ""
+        setTorch(ctx, on) { result = it }
+        return result
+    }
+
+    /** 手电筒状态：有没有闪光灯 + 上次已知的开关状态。只读。 */
+    fun torchStatusTool(ctx: Context): String {
+        val app = ctx.applicationContext
+        val cm = app.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+        registerCallback(app, cm)
+        val id = torchCamId ?: findTorchCamera(cm)
+        if (id == null) return "这台手机没有手电筒"
+        return "手电筒可用，当前是${if (torchOn) "开着" else "关着"}的"
+    }
+
+    /** 手电筒切换：状态未知时默认开（目录原话）。 */
+    fun torchToggleTool(ctx: Context): String {
+        var result = ""
+        setTorch(ctx, !torchOn) { result = it }
+        return result
+    }
+
+    /** 勿扰状态：有没有授权 + 当前的打扰过滤模式。只读。 */
+    fun dndStatusTool(ctx: Context): String {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val granted = nm.isNotificationPolicyAccessGranted
+        val filter = when (nm.currentInterruptionFilter) {
+            NotificationManager.INTERRUPTION_FILTER_ALL -> "全部放行（勿扰关）"
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "仅优先打扰"
+            NotificationManager.INTERRUPTION_FILTER_ALARMS -> "仅闹钟"
+            NotificationManager.INTERRUPTION_FILTER_NONE -> "完全静默"
+            else -> "未知"
+        }
+        return "勿扰权限：${if (granted) "已给" else "没给"}；当前模式：$filter"
+    }
+
+    /** 打开勿扰授权设置页（目录的 dnd_open_policy_access_settings）。 */
+    fun dndOpenPolicyTool(ctx: Context): String {
+        val ok = runCatching {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        return if (ok) "勿扰授权设置页已打开，找到 Jarvis 把权限开一下"
+        else "勿扰授权设置页没打开成"
+    }
+
+    /**
+     * 设勿扰模式：off / priority / alarms / none。没授权时按目录打开
+     * 授权页、如实报；设完读回核对，系统没吃下就别谎报。
+     */
+    fun dndSetModeTool(ctx: Context, mode: String): String {
+        val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (!nm.isNotificationPolicyAccessGranted) {
+            dndOpenPolicyTool(ctx)
+            return "系统勿扰还没给 Jarvis 授权，授权页已打开，开一下再试"
+        }
+        val want = when (mode.trim().lowercase()) {
+            "off", "all", "关闭", "关" -> NotificationManager.INTERRUPTION_FILTER_ALL
+            "priority", "仅优先", "优先" -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
+            "alarms", "alarms_only", "仅闹钟", "闹钟" -> NotificationManager.INTERRUPTION_FILTER_ALARMS
+            "none", "完全静默", "静默" -> NotificationManager.INTERRUPTION_FILTER_NONE
+            else -> return "dnd_set_mode 的 mode 只要 off / priority / alarms / none"
+        }
+        return try {
+            nm.setInterruptionFilter(want)
+            val actual = nm.currentInterruptionFilter
+            if (actual != want) {
+                "勿扰模式没切成，系统没吃下这个设置"
+            } else {
+                when (want) {
+                    NotificationManager.INTERRUPTION_FILTER_ALL -> "勿扰已关（全部放行）"
+                    NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "勿扰已开（仅优先打扰）"
+                    NotificationManager.INTERRUPTION_FILTER_ALARMS -> "勿扰已开（仅闹钟）"
+                    else -> "勿扰已开（完全静默）"
+                }
+            }
+        } catch (e: Exception) {
+            "勿扰模式没切成：${e.message}"
+        }
+    }
+
+    /**
+     * 打开系统时钟的闹钟列表页：Android 没有改已有闹钟的公开 API，
+     * 目录原话——只导航过去让用户自己改。
+     */
+    fun alarmModifyTool(ctx: Context): String {
+        val ok = runCatching {
+            val intent = Intent(AlarmClock.ACTION_SHOW_ALARMS)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        return if (ok) "闹钟列表已打开，改哪个自己点一下（Android 没有改已有闹钟的公开 API）"
+        else "闹钟列表没打开成"
     }
 }

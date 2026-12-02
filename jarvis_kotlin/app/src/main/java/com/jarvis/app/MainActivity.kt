@@ -3438,6 +3438,20 @@ class MainActivity : Activity() {
                 6206,
             )
         })
+        // 第 114 批：设备控制工具的运行时权限——蓝牙（扫附近设备、配对要用）、
+        // 定位（扫 Wi-Fi、扫蓝牙要用）。
+        root.addView(btn("申请蓝牙权限（扫附近蓝牙、配对要用）") {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.BLUETOOTH_SCAN, android.Manifest.permission.BLUETOOTH_CONNECT),
+                6207,
+            )
+        })
+        root.addView(btn("申请定位权限（扫 Wi-Fi、扫蓝牙要用）") {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION, android.Manifest.permission.ACCESS_COARSE_LOCATION),
+                6208,
+            )
+        })
         root.addView(btn("启动常驻服务") { startKeepAlive(manual = true) })
         root.addView(orbRow)
         root.addView(orbAutoHideRow)
@@ -4955,6 +4969,31 @@ class MainActivity : Activity() {
                     readOk -> "读日历权限已给，查日程能用，记日程、改日程用不了"
                     writeOk -> "写日历权限已给，记日程能用，查日程用不了"
                     else -> "没给日历权限，查日程、记日程都用不了"
+                }
+            )
+        }
+        // 第 114 批：6207——蓝牙（BLUETOOTH_SCAN + BLUETOOTH_CONNECT），
+        // 6208——定位（ACCESS_FINE_LOCATION + ACCESS_COARSE_LOCATION）。
+        // 与 6202/6206 同款按位回报。
+        if (requestCode == 6207) {
+            val scanOk = grantResults.getOrNull(0) == PackageManager.PERMISSION_GRANTED
+            val connOk = grantResults.getOrNull(1) == PackageManager.PERMISSION_GRANTED
+            toast(
+                when {
+                    scanOk && connOk -> "蓝牙权限已给，扫附近蓝牙、配对能用了"
+                    scanOk -> "蓝牙扫描权限已给，配对用的连接权限没给"
+                    connOk -> "蓝牙连接权限已给，扫附近设备用的扫描权限没给"
+                    else -> "没给蓝牙权限，扫附近蓝牙、配对用不了"
+                }
+            )
+        }
+        if (requestCode == 6208) {
+            val fineOk = grantResults.getOrNull(0) == PackageManager.PERMISSION_GRANTED
+            val coarseOk = grantResults.getOrNull(1) == PackageManager.PERMISSION_GRANTED
+            toast(
+                when {
+                    fineOk || coarseOk -> "定位权限已给，扫 Wi-Fi、扫蓝牙能用了"
+                    else -> "没给定位权限，扫 Wi-Fi、扫蓝牙用不了"
                 }
             )
         }

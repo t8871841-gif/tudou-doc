@@ -6,12 +6,17 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import com.jarvis.app.command.BluetoothCommands
 import com.jarvis.app.command.CalendarCommands
 import com.jarvis.app.command.CommunicationCommands
+import com.jarvis.app.command.DeviceAuditCommands
 import com.jarvis.app.command.DeviceCommands
 import com.jarvis.app.command.LocalCommands
 import com.jarvis.app.command.MailCommands
 import com.jarvis.app.command.MemoCommands
+import com.jarvis.app.command.SystemSettingsCommands
+import com.jarvis.app.command.VolumeCommands
+import com.jarvis.app.command.WifiCommands
 import com.jarvis.app.device.DeviceActionsController
 import com.jarvis.app.net.ToolSchemas
 import com.jarvis.app.screen.ScreenController
@@ -33,9 +38,10 @@ import org.json.JSONObject
  *
  * Andee 那边这个口子是 2123 行的 CommandDispatcher（场景、保险库、会议、
  * 机器狗、集市、ChatHistory 折叠、Scheduler 待办全在里面）；Jarvis 不需要
- * 那套——大脑真正调得到的只有工具表里的 52 个手机操作
+ * 那套——大脑真正调得到的只有工具表里的 99 个手机操作
  * （ToolSchemas.all()，第 110 批从 29 个加到 33 个，第 112 批加备忘录
- * 六个到 39 个，第 113 批加邮件六个、日历七个到 52 个），把那 2123 行搬过来等于把半个 Andee 也搬过来，
+ * 六个到 39 个，第 113 批加邮件六个、日历七个到 52 个，第 114 批加设备
+ * 控制四十七个到 99 个），把那 2123 行搬过来等于把半个 Andee 也搬过来，
  * 所以这里只留路由表。手本身（ScreenController / DeviceActionsController）
  * 是 Andee 原版，一行没改。
  *
@@ -512,6 +518,127 @@ class JarvisDispatcher(
                 calendarId = args.optLong("calendarId", 0L),
                 reminderMinutes = args.optInt("reminderMinutes", -2),
             )
+            // 第 114 批：FoneClaw 设备控制工具（剩余 47 个）。Wi-Fi/蓝牙的
+            // 直接开关在 Android 10+/13+ 上系统不让 App 代拨，执行器里先试
+            // 老接口、读回核对，不成再开面板/确认框、如实报，不装成功。
+            "device.alarm.modify" -> DeviceCommands.alarmModifyTool(ctx)
+            "device.bluetooth.connected" -> BluetoothCommands.connectedDevices(ctx)
+            "device.bluetooth.nearby" -> BluetoothCommands.nearbyDevices(
+                ctx,
+                includeNameless = args.optBoolean("includeNameless", false),
+            )
+            "device.bluetooth.pair" -> BluetoothCommands.pairDevice(
+                ctx,
+                mac = args.optString("mac"),
+            )
+            "device.bluetooth.paired" -> BluetoothCommands.pairedDevices(ctx)
+            "device.bluetooth.state" -> BluetoothCommands.bluetoothState(ctx)
+            "device.bluetooth.close" -> BluetoothCommands.closeBluetooth(ctx)
+            "device.audit.activity" -> DeviceAuditCommands.appActivitySnapshot(ctx)
+            "device.audit.permissions" -> DeviceAuditCommands.appPermissionAudit(ctx)
+            "device.audit.sensitive" -> DeviceAuditCommands.appSensitiveAudit(ctx)
+            "device.audit.hidden" -> DeviceAuditCommands.hiddenAppCheck(ctx)
+            "device.time" -> DeviceAuditCommands.timeStatus(
+                ctx,
+                verifyWithNtp = args.optBoolean("verifyWithNtp", false),
+            )
+            "device.dnd.policy_settings" -> DeviceCommands.dndOpenPolicyTool(ctx)
+            "device.dnd.set" -> DeviceCommands.dndSetModeTool(
+                ctx,
+                mode = args.optString("mode"),
+            )
+            "device.dnd.status" -> DeviceCommands.dndStatusTool(ctx)
+            "device.flashlight.set" -> DeviceCommands.torchSetTool(
+                ctx,
+                on = args.optBoolean("enabled", false),
+            )
+            "device.flashlight.status" -> DeviceCommands.torchStatusTool(ctx)
+            "device.flashlight.toggle" -> DeviceCommands.torchToggleTool(ctx)
+            "device.permission_status" -> DeviceAuditCommands.permissionStatus(ctx)
+            "device.bluetooth.open" -> BluetoothCommands.openBluetooth(ctx)
+            "device.settings.open_battery_optimization" -> SystemSettingsCommands.openBatteryOptimization(
+                ctx,
+                appNameOrPackage = args.optString("appNameOrPackage"),
+            )
+            "device.settings.open_battery_saver" -> SystemSettingsCommands.openBatterySaver(ctx)
+            "device.settings.open_date_time" -> SystemSettingsCommands.openDateTime(ctx)
+            "device.settings.open_hotspot" -> SystemSettingsCommands.openHotspot(ctx)
+            "device.settings.open_location" -> SystemSettingsCommands.openLocation(
+                ctx,
+                appNameOrPackage = args.optString("appNameOrPackage"),
+            )
+            "device.settings.set_auto_rotate" -> SystemSettingsCommands.setAutoRotate(
+                ctx,
+                enabled = args.optBoolean("enabled", false),
+            )
+            "device.settings.set_brightness" -> SystemSettingsCommands.setBrightness(
+                ctx,
+                mode = args.optString("mode", "manual"),
+                percent = args.optInt("percent", 50),
+            )
+            "device.settings.set_eye_comfort" -> SystemSettingsCommands.setEyeComfort(ctx)
+            "device.settings.set_font_scale" -> SystemSettingsCommands.setFontScale(
+                ctx,
+                scale = args.optDouble("scale", 1.0).toFloat(),
+            )
+            "device.settings.set_haptic" -> SystemSettingsCommands.setHapticFeedback(
+                ctx,
+                enabled = args.optBoolean("enabled", false),
+            )
+            "device.settings.set_screen_timeout" -> SystemSettingsCommands.setScreenTimeout(
+                ctx,
+                seconds = args.optInt("seconds", 60),
+            )
+            "device.settings.set_touch_sounds" -> SystemSettingsCommands.setTouchSounds(
+                ctx,
+                enabled = args.optBoolean("enabled", false),
+            )
+            "device.settings.set_user_rotation" -> SystemSettingsCommands.setUserRotation(
+                ctx,
+                rotation = args.optString("rotation"),
+            )
+            "device.settings.status" -> SystemSettingsCommands.settingsStatus(ctx)
+            "device.volume.adjust" -> VolumeCommands.adjustStream(
+                ctx,
+                stream = args.optString("stream", "music"),
+                direction = args.optString("direction"),
+            )
+            "device.volume.set_all_muted" -> VolumeCommands.setAllStreamsMuted(
+                ctx,
+                muted = args.optBoolean("muted", false),
+            )
+            "device.volume.set_ringer" -> VolumeCommands.setRingerMode(
+                ctx,
+                mode = args.optString("mode"),
+            )
+            "device.volume.set_stream" -> VolumeCommands.setStream(
+                ctx,
+                stream = args.optString("stream", "music"),
+                percent = args.optInt("percent", 50),
+            )
+            "device.volume.set_stream_muted" -> VolumeCommands.setStreamMuted(
+                ctx,
+                stream = args.optString("stream", "music"),
+                muted = args.optBoolean("muted", false),
+            )
+            "device.volume.status" -> VolumeCommands.volumeStatus(ctx)
+            "device.wifi.configured" -> WifiCommands.configuredNetworks(ctx)
+            "device.wifi.connect" -> WifiCommands.connect(
+                ctx,
+                ssid = args.optString("ssid"),
+                password = args.optString("password"),
+            )
+            "device.wifi.disconnect" -> WifiCommands.disconnect(ctx)
+            "device.wifi.forget" -> WifiCommands.forget(
+                ctx,
+                ssid = args.optString("ssid"),
+            )
+            "device.wifi.scan" -> WifiCommands.scanNetworks(ctx)
+            "device.wifi.set_enabled" -> WifiCommands.setWifiEnabled(
+                ctx,
+                enabled = args.optBoolean("enabled", false),
+            )
+            "device.wifi.status" -> WifiCommands.wifiStatus(ctx)
             // Jarvis 里没有对应的执行器：如实报不支持，让模型换路线，不要假装做了。
             "device.steps" ->
                 "$method 在 Jarvis 里暂不支持（没有对应的执行器），换一条路线做这件事"
