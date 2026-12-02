@@ -598,13 +598,15 @@ object MailCommands {
                 val transport = session.getTransport("smtp")
                 try {
                     transport.connect(acct.smtpHost, acct.smtpPort, acct.username, pw)
-                    // allRecipients 是 Java 的 Address[]（平台类型）：先收进
-                    // ArrayList 再转成真正的 Array<Address>；没有收件人时
+                    // allRecipients 是 Java 的 Address[]（平台类型）：toTypedArray()
+                    // 推出来带 out 投影，过不了 sendMessage 的 Array<Address>
+                    // 参数；直接按尺寸建真正的 Array<Address>。没有收件人时
                     // sendMessage 会抛错，提前如实返回。
                     val recipients = ArrayList<Address>()
                     msg.allRecipients?.forEach { recipients.add(it) }
                     if (recipients.isEmpty()) return "mail_send 需要收件人"
-                    transport.sendMessage(msg, recipients.toTypedArray())
+                    val arr = Array<Address>(recipients.size) { i -> recipients[i] }
+                    transport.sendMessage(msg, arr)
                 } finally {
                     runCatching { transport.close() }
                 }
