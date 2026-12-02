@@ -23,7 +23,7 @@ import com.jarvis.app.net.ToolSchemas
  * 存法：JarvisPrefs 里每工具一个 key（approval_<method>），值
  * "auto"/"ask"/"deny"；没存 = 按风险默认。清掉就是恢复默认。
  *
- * [RISK] 是 115 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
+ * [RISK] 是 138 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
  * Andee 独有的工具按同一套定义分级（只读无副作用=LOW；读隐私数据=
  * SENSITIVE_READ；改本机状态=DEVICE_CONTROL；对外生效=EXTERNAL_EFFECT；
  * 删数据=DESTRUCTIVE）。新工具加进 ToolSchemas 必须先补这一行；
@@ -75,6 +75,13 @@ object ToolApproval {
         "web.search" to Risk.LOW,
         "web.fetch" to Risk.LOW,
         "web.shopping_compare" to Risk.LOW,
+        // 第 116 批：任务是内部执行清单、技能导入预览、插件只搜元数据，
+        // 都是只读、无副作用（目录原话都是 LOW）。
+        "task.create" to Risk.LOW,
+        "task.list" to Risk.LOW,
+        "task.update" to Risk.LOW,
+        "skill.preview_import" to Risk.LOW,
+        "plugin.search" to Risk.LOW,
         // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
         "screen.screenshot" to Risk.SENSITIVE_READ,
         "device.apps" to Risk.SENSITIVE_READ,
@@ -109,6 +116,11 @@ object ToolApproval {
         "camera.open_photo" to Risk.SENSITIVE_READ,
         "camera.open_screenshot" to Risk.SENSITIVE_READ,
         "map.nearby_search" to Risk.SENSITIVE_READ,
+        // 第 116 批：列工作流、列技能、读技能全文、列技能提案是读本地用户数据。
+        "workflow.list" to Risk.SENSITIVE_READ,
+        "skill.list" to Risk.SENSITIVE_READ,
+        "skill.load" to Risk.SENSITIVE_READ,
+        "skill.proposals_list" to Risk.SENSITIVE_READ,
         // DEVICE_CONTROL：改本机状态——FoneClaw 目录里都是 Require approval。
         "screen.type" to Risk.DEVICE_CONTROL,
         "screen.global" to Risk.DEVICE_CONTROL,
@@ -160,6 +172,18 @@ object ToolApproval {
         "device.wifi.connect" to Risk.DEVICE_CONTROL,
         "device.wifi.disconnect" to Risk.DEVICE_CONTROL,
         "device.wifi.set_enabled" to Risk.DEVICE_CONTROL,
+        // 第 116 批：存工作流/快捷方式、加/启用/停用/改/回滚/存草稿技能、
+        // 接受技能提案是改本机状态（目录原话都是 DEVICE_CONTROL）。
+        "workflow.save" to Risk.DEVICE_CONTROL,
+        "shortcut.save_agent_prompt" to Risk.DEVICE_CONTROL,
+        "shortcut.save_direct_tool" to Risk.DEVICE_CONTROL,
+        "skill.add" to Risk.DEVICE_CONTROL,
+        "skill.enable" to Risk.DEVICE_CONTROL,
+        "skill.disable" to Risk.DEVICE_CONTROL,
+        "skill.update" to Risk.DEVICE_CONTROL,
+        "skill.rollback" to Risk.DEVICE_CONTROL,
+        "skill.save_draft" to Risk.DEVICE_CONTROL,
+        "skill.proposals_accept" to Risk.DEVICE_CONTROL,
         // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
         "screen.submit_input" to Risk.EXTERNAL_EFFECT,
         "device.dial" to Risk.EXTERNAL_EFFECT,
@@ -170,6 +194,8 @@ object ToolApproval {
         // 第 115 批：装应用、开导航是对外生效（目录原话）。
         "app.play_store_install" to Risk.EXTERNAL_EFFECT,
         "map.navigate" to Risk.EXTERNAL_EFFECT,
+        // 第 116 批：插件安装提案是对外生效（目录原话；只立提案，不真装）。
+        "plugin.request_install" to Risk.EXTERNAL_EFFECT,
         // DESTRUCTIVE：删数据——第 112 批之前 Jarvis 没有这类工具。
         // 第 112 批：备忘录删除（软删除也是删）是第一个 DESTRUCTIVE。
         "memo.delete" to Risk.DESTRUCTIVE,
@@ -178,6 +204,10 @@ object ToolApproval {
         "calendar.delete" to Risk.DESTRUCTIVE,
         // 第 114 批：忘掉已保存的 Wi-Fi 网络（目录原话：DESTRUCTIVE）。
         "device.wifi.forget" to Risk.DESTRUCTIVE,
+        // 第 116 批：删工作流、删技能、拒绝技能提案（目录原话都是 DESTRUCTIVE）。
+        "workflow.delete" to Risk.DESTRUCTIVE,
+        "skill.remove" to Risk.DESTRUCTIVE,
+        "skill.proposals_reject" to Risk.DESTRUCTIVE,
     )
 
     fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ

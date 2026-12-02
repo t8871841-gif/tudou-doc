@@ -1401,6 +1401,229 @@ object ToolSchemas {
                 "product" to prop("string", "商品名，例如“Pixel 9 手机壳”。"),
             ),
         ),
+        // 第 116 批：FoneClaw 任务/工作流/快捷方式/技能/插件（目录 1:1）。
+        // 技能工具名用目录 v0.4.0 的名字（add_skill / enable_skill …），
+        // 不是 v0.1.x 的 skill_add…；定时任务（scheduled_task_* 六个）不在
+        // 这批：它们要一个无人值守跑自动化的引擎，Jarvis 没有，另算一批。
+        tool(
+            name = "task_create",
+            method = "task.create",
+            description = "给这次请求建一个内部执行计划：一次把步骤全列进来，后来再调是追加、不清旧项。步骤标题用 items（JSON 数组字符串，如 [\"查天气\",\"订票\"]，单个标题也行）。注意：这只是大脑自己的执行清单，不是用户的常驻待办——用户要留的待办、备忘走 memo_create。",
+            required = listOf("items"),
+            props = mapOf(
+                "items" to prop("string", "执行步骤标题：JSON 数组字符串，如 [\"查天气\",\"订票\"]；单个标题字符串也行。"),
+            ),
+        ),
+        tool(
+            name = "task_list",
+            method = "task.list",
+            description = "列这次请求的执行计划项。不传 status 时只列待开始 / 进行中 / 卡住了的；传 all 列全部；传某一档只列那一档。",
+            required = emptyList(),
+            props = mapOf(
+                "status" to propEnum("只列哪一档：open、in_progress、blocked、done、abandoned 或 all。默认不传时只列 open / in_progress / blocked。", listOf("open", "in_progress", "blocked", "done", "abandoned", "all")),
+                "limit" to prop("integer", "最多返回几项。默认 20。", default = 20),
+            ),
+        ),
+        tool(
+            name = "task_update",
+            method = "task.update",
+            description = "改一项执行计划的状态。done 与 abandoned 是终态，改不动；重复当前状态不做事；标成进行中时其它进行中的项会退回待开始（一次只做一项）。",
+            required = listOf("taskId", "status"),
+            props = mapOf(
+                "taskId" to prop("string", "计划项 id，task_list 结果里的 [#数字]（只传数字）。"),
+                "status" to propEnum("改成哪一档。", listOf("open", "in_progress", "blocked", "done", "abandoned")),
+            ),
+        ),
+        tool(
+            name = "workflow_save",
+            method = "workflow.save",
+            description = "存一个可复用的工作流：只保存，不执行、不排期。stepsJson 必须是 JSON 数组字符串，每步 {toolName, arguments}；目前只支持 mail_list / mail_read / mail_send / mail_delete / mail_account_list 五个工具（目录原话），别的工具名存不进去。id 不给就从名字转。",
+            required = listOf("name", "stepsJson"),
+            props = mapOf(
+                "id" to prop("string", "工作流 id，小写字母/数字/连字符。不给就从名字转。"),
+                "name" to prop("string", "工作流名字。"),
+                "description" to prop("string", "一句话说明这个工作流是干什么的。"),
+                "matchPhrases" to prop("string", "触发句，逗号分隔；也可以传 JSON 数组。"),
+                "stepsJson" to prop("string", "步骤的 JSON 数组字符串，每步 {toolName, arguments}。"),
+            ),
+        ),
+        tool(
+            name = "workflow_list",
+            method = "workflow.list",
+            description = "列已保存的工作流（名字、描述、步数、触发句）。",
+            required = emptyList(),
+            props = emptyMap<String, JSONObject>(),
+        ),
+        tool(
+            name = "workflow_delete",
+            method = "workflow.delete",
+            description = "按 id 删一个已保存的工作流；已跑过的动作不会撤销。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "工作流 id，workflow_list 结果里的。"),
+            ),
+        ),
+        tool(
+            name = "shortcut_save_agent_prompt",
+            method = "shortcut.save_agent_prompt",
+            description = "存一个快捷方式：点一下就把 prompt 里那句话发给大脑。只保存、不执行；只有用户确认了标题、描述和行为之后再调。同名会覆盖旧的。",
+            required = listOf("title", "prompt"),
+            props = mapOf(
+                "title" to prop("string", "快捷方式名字。"),
+                "description" to prop("string", "一句话说明这个快捷方式是干什么的。"),
+                "prompt" to prop("string", "点一下要发给大脑的那句话。"),
+            ),
+        ),
+        tool(
+            name = "shortcut_save_direct_tool",
+            method = "shortcut.save_direct_tool",
+            description = "存一个直接跑工具步骤的快捷方式：每一步都要能完整对应到已知工具、参数齐全。只保存、不执行；同名会覆盖旧的。",
+            required = listOf("title", "stepsJson"),
+            props = mapOf(
+                "title" to prop("string", "快捷方式名字。"),
+                "description" to prop("string", "一句话说明这个快捷方式是干什么的。"),
+                "stepsJson" to prop("string", "步骤的 JSON 数组字符串，每步 {toolName, arguments}，toolName 必须是 ToolSchemas 里有的工具名。"),
+            ),
+        ),
+        tool(
+            name = "add_skill",
+            method = "skill.add",
+            description = "加一个新技能（SKILL.md 知识包）：content 是整篇 SKILL.md（开头 ---...--- 的 front matter 里 description 必填）。校验通过才写，默认已启用；已存在同名技能时不覆盖，改内容用 update_skill。id 不给就从正文 name 转。",
+            required = listOf("content"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，小写字母/数字/连字符。不给就从正文 name 转。"),
+                "content" to prop("string", "整篇 SKILL.md 文本。"),
+            ),
+        ),
+        tool(
+            name = "enable_skill",
+            method = "skill.enable",
+            description = "启用一个用户技能，让大脑能看到它、用它。只放行校验通过的；草稿启用后就不再是草稿。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，list_skills 结果里的。"),
+                "name" to prop("string", "技能 id 的别名，没传 id 时用它。"),
+            ),
+        ),
+        tool(
+            name = "disable_skill",
+            method = "skill.disable",
+            description = "停用一个用户技能，大脑看不到它了，文件还在。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，list_skills 结果里的。"),
+                "name" to prop("string", "技能 id 的别名，没传 id 时用它。"),
+            ),
+        ),
+        tool(
+            name = "remove_skill",
+            method = "skill.remove",
+            description = "删除一个技能，整个目录（含存档）一起删。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，list_skills 结果里的。"),
+                "name" to prop("string", "技能 id 的别名，没传 id 时用它。"),
+            ),
+        ),
+        tool(
+            name = "update_skill",
+            method = "skill.update",
+            description = "改一个已有的技能：旧版先存档，再写新版；启用/草稿状态不动。content 是整篇 SKILL.md，校验通过才写。",
+            required = listOf("id", "content"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，list_skills 结果里的。"),
+                "content" to prop("string", "整篇 SKILL.md 文本。"),
+            ),
+        ),
+        tool(
+            name = "rollback_skill",
+            method = "skill.rollback",
+            description = "把一个技能恢复到最近一次存档的版本；恢复前把当前版也存档，还能再滚回去。没改过就没存档，恢复不了。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，list_skills 结果里的。"),
+                "name" to prop("string", "技能 id 的别名，没传 id 时用它。"),
+            ),
+        ),
+        tool(
+            name = "list_skills",
+            method = "skill.list",
+            description = "列用户技能和系统技能：来源、启用状态、校验状态。系统技能目前是空的（APK 里没内置）；用户技能同名会覆盖系统技能。",
+            required = emptyList(),
+            props = emptyMap<String, JSONObject>(),
+        ),
+        tool(
+            name = "load_skill_detail",
+            method = "skill.load",
+            description = "读一个技能的全文，注入到当前对话里当做法。只返回 SKILL.md 本身，同一目录下的脚本/资源不加载；技能名必须用 list_skills 里的准确 id。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，list_skills 结果里的。"),
+                "name" to prop("string", "技能 id 的别名，没传 id 时用它。"),
+            ),
+        ),
+        tool(
+            name = "save_skill_draft",
+            method = "skill.save_draft",
+            description = "把一篇 SKILL.md 存为停用的用户技能草稿（大脑看不到）；校验一样做。已存在同名技能时不覆盖。",
+            required = listOf("content"),
+            props = mapOf(
+                "id" to prop("string", "技能 id，小写字母/数字/连字符。不给就从正文 name 转。"),
+                "content" to prop("string", "整篇 SKILL.md 文本。"),
+            ),
+        ),
+        tool(
+            name = "preview_skill_import",
+            method = "skill.preview_import",
+            description = "预览一篇粘贴来的 SKILL.md：只解析、校验，不保存。返回技能 id、描述、版本、引用工具、校验结果和当前状态。",
+            required = listOf("content"),
+            props = mapOf(
+                "content" to prop("string", "整篇 SKILL.md 文本。"),
+            ),
+        ),
+        tool(
+            name = "accept_skill_proposal",
+            method = "skill.proposals_accept",
+            description = "接受一条待确认的技能提案：内容当技能导入（已存在就按更新走，先存档），提案从箱子里拿掉。接受前要用户确认过。",
+            required = listOf("proposalId"),
+            props = mapOf(
+                "proposalId" to prop("string", "提案 id，list_skill_proposals 结果里的。"),
+            ),
+        ),
+        tool(
+            name = "reject_skill_proposal",
+            method = "skill.proposals_reject",
+            description = "拒绝一条待确认的技能提案，从箱子里拿掉，不留档。",
+            required = listOf("proposalId"),
+            props = mapOf(
+                "proposalId" to prop("string", "提案 id，list_skill_proposals 结果里的。"),
+            ),
+        ),
+        tool(
+            name = "list_skill_proposals",
+            method = "skill.proposals_list",
+            description = "列待确认的技能提案（目前是空的：还没有新建提案的工具）。",
+            required = emptyList(),
+            props = emptyMap<String, JSONObject>(),
+        ),
+        tool(
+            name = "plugin_search",
+            method = "plugin.search",
+            description = "搜官方 FoneClaw 插件的元数据（名字、显示名、包名、能力）。query 为空列全部；只搜元数据，不下载、不安装。在线索引够不到时会用 2026-12-02 的内置快照并明说。",
+            required = emptyList(),
+            props = mapOf(
+                "query" to prop("string", "搜什么能力或插件名；空着列全部。"),
+            ),
+        ),
+        tool(
+            name = "plugin_request_install",
+            method = "plugin.request_install",
+            description = "给一个官方插件立安装提案并存下来：只立提案，不下载、不安装——Jarvis 现在没有插件安装系统，提案先存着，等用户确认、等装插件的功能有了再走下一步。pluginName 可以是插件名、包名或显示名。",
+            required = listOf("pluginName"),
+            props = mapOf(
+                "pluginName" to prop("string", "插件名（如 foneclaw:file-manager）、包名或显示名。"),
+            ),
+        ),
     )
 
     /** Lookup: given a tool name, return the method string the dispatcher routes on. */

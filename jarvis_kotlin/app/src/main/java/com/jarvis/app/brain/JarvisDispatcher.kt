@@ -15,8 +15,12 @@ import com.jarvis.app.command.DeviceCommands
 import com.jarvis.app.command.LocalCommands
 import com.jarvis.app.command.MailCommands
 import com.jarvis.app.command.MemoCommands
+import com.jarvis.app.command.PluginCommands
+import com.jarvis.app.command.SkillCommands
 import com.jarvis.app.command.SystemSettingsCommands
+import com.jarvis.app.command.TaskCommands
 import com.jarvis.app.command.VolumeCommands
+import com.jarvis.app.command.WorkflowCommands
 import com.jarvis.app.command.WebCommands
 import com.jarvis.app.command.WifiCommands
 import com.jarvis.app.device.DeviceActionsController
@@ -40,10 +44,11 @@ import org.json.JSONObject
  *
  * Andee 那边这个口子是 2123 行的 CommandDispatcher（场景、保险库、会议、
  * 机器狗、集市、ChatHistory 折叠、Scheduler 待办全在里面）；Jarvis 不需要
- * 那套——大脑真正调得到的只有工具表里的 115 个手机操作
+ * 那套——大脑真正调得到的只有工具表里的 138 个手机操作
  * （ToolSchemas.all()，第 110 批从 29 个加到 33 个，第 112 批加备忘录
  * 六个到 39 个，第 113 批加邮件六个、日历七个到 52 个，第 114 批加设备
- * 控制四十七个到 99 个，第 115 批加画面/位置/购物十六个到 115 个），把那
+ * 控制四十七个到 99 个，第 115 批加画面/位置/购物十六个到 115 个，
+ * 第 116 批加任务/工作流/快捷方式/技能/插件二十三个到 138 个），把那
  * 2123 行搬过来等于把半个 Andee 也搬过来，所以这里只留路由表。手本身（ScreenController / DeviceActionsController）
  * 是 Andee 原版，一行没改。
  *
@@ -735,6 +740,109 @@ class JarvisDispatcher(
             )
             "web.shopping_compare" -> WebCommands.compareShopping(
                 product = args.optString("product"),
+            )
+            // 第 116 批：FoneClaw 任务/工作流/快捷方式/技能/插件。
+            // 任务是这次请求的内部执行清单（不是常驻待办）；工作流/快捷方式
+            // 只存不跑（Jarvis 没有按触发句自动重播的快路）；技能走新建的
+            // filesDir/skills/ 文件注册表（见 SkillCommands 的 KDoc，旧的
+            // Room 录制技能系统不动）；插件只搜元数据、只立提案，不装。
+            "task.create" -> TaskCommands.createTasks(
+                ctx,
+                items = args.optJSONArray("items"),
+                itemsRaw = args.optString("items"),
+            )
+            "task.list" -> TaskCommands.listTasks(
+                ctx,
+                status = args.optString("status"),
+                limit = args.optInt("limit", 20),
+            )
+            "task.update" -> TaskCommands.updateTask(
+                ctx,
+                taskId = args.optString("taskId"),
+                status = args.optString("status"),
+            )
+            "workflow.save" -> WorkflowCommands.saveWorkflow(
+                ctx,
+                id = args.optString("id"),
+                name = args.optString("name"),
+                description = args.optString("description"),
+                matchPhrases = args.optJSONArray("matchPhrases"),
+                matchPhrasesRaw = args.optString("matchPhrases"),
+                stepsJson = args.optString("stepsJson"),
+            )
+            "workflow.list" -> WorkflowCommands.listWorkflows(ctx)
+            "workflow.delete" -> WorkflowCommands.deleteWorkflow(
+                ctx,
+                id = args.optString("id"),
+            )
+            "shortcut.save_agent_prompt" -> WorkflowCommands.saveAgentPromptShortcut(
+                ctx,
+                title = args.optString("title"),
+                description = args.optString("description"),
+                prompt = args.optString("prompt"),
+            )
+            "shortcut.save_direct_tool" -> WorkflowCommands.saveDirectToolShortcut(
+                ctx,
+                title = args.optString("title"),
+                description = args.optString("description"),
+                stepsJson = args.optString("stepsJson"),
+            )
+            "skill.add" -> SkillCommands.addSkill(
+                ctx,
+                id = args.optString("id"),
+                content = args.optString("content"),
+            )
+            "skill.enable" -> SkillCommands.enableSkill(
+                ctx,
+                // 技能工具的 id 也认 name 别名（目录里“技能名”就是 id）。
+                id = args.optString("id").ifEmpty { args.optString("name") },
+            )
+            "skill.disable" -> SkillCommands.disableSkill(
+                ctx,
+                id = args.optString("id").ifEmpty { args.optString("name") },
+            )
+            "skill.remove" -> SkillCommands.removeSkill(
+                ctx,
+                id = args.optString("id").ifEmpty { args.optString("name") },
+            )
+            "skill.update" -> SkillCommands.updateSkill(
+                ctx,
+                id = args.optString("id"),
+                content = args.optString("content"),
+            )
+            "skill.rollback" -> SkillCommands.rollbackSkill(
+                ctx,
+                id = args.optString("id").ifEmpty { args.optString("name") },
+            )
+            "skill.list" -> SkillCommands.listSkills(ctx)
+            "skill.load" -> SkillCommands.loadSkillDetail(
+                ctx,
+                id = args.optString("id").ifEmpty { args.optString("name") },
+            )
+            "skill.save_draft" -> SkillCommands.saveSkillDraft(
+                ctx,
+                id = args.optString("id"),
+                content = args.optString("content"),
+            )
+            "skill.preview_import" -> SkillCommands.previewSkillImport(
+                ctx,
+                content = args.optString("content"),
+            )
+            "skill.proposals_accept" -> SkillCommands.acceptSkillProposal(
+                ctx,
+                proposalId = args.optString("proposalId"),
+            )
+            "skill.proposals_reject" -> SkillCommands.rejectSkillProposal(
+                ctx,
+                proposalId = args.optString("proposalId"),
+            )
+            "skill.proposals_list" -> SkillCommands.listSkillProposals(ctx)
+            "plugin.search" -> PluginCommands.searchPlugins(
+                query = args.optString("query"),
+            )
+            "plugin.request_install" -> PluginCommands.requestInstall(
+                ctx,
+                pluginName = args.optString("pluginName"),
             )
             // Jarvis 里没有对应的执行器：如实报不支持，让模型换路线，不要假装做了。
             "device.steps" ->
