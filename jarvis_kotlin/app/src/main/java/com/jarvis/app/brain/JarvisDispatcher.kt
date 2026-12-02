@@ -95,8 +95,8 @@ class JarvisDispatcher(
             )
         }
         // 第 111 批：工具审批关卡（FoneClaw 审批模型）。只有 DENY 拦下，
-        // ASK 不在这里拦——“先问用户”是提示词层的事（ToolApproval.promptSummary），
-        // 分发器里加等待会卡住任务脑。
+        // ASK 不在这里拦——确认卡在 LocalBrain.runTool 里等（循环线程上等，
+        // 不卡分发；卡没地方可弹时退回提示词行为，见 ToolApproval.promptSummary）。
         if (!ToolApproval.check(ctx, method)) {
             return "工具 $method 当前未获批准：请到设置 → 工具审批里开启后再试"
         }

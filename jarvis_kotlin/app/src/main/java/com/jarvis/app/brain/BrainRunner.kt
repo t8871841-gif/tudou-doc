@@ -3,6 +3,7 @@ package com.jarvis.app.brain
 import android.content.Context
 import com.jarvis.app.AuditLog
 import com.jarvis.app.JarvisAccessibilityService
+import com.jarvis.app.JarvisAgent
 import com.jarvis.app.OrbController
 import com.jarvis.app.R
 import com.jarvis.app.TakeoverBorder
@@ -62,6 +63,15 @@ object BrainRunner {
         ctx: Context, taskText: String,
         isAlive: () -> Boolean,
         onProgress: (String) -> Unit = {},
+        /**
+         * 显示方式一批：审批确认卡的出口，默认走 JarvisAgent（MainActivity
+         * 在前台时注册了卡片回调）。TripLoop 内部核验也走这里——核验里调到
+         * ASK 工具时同样弹卡等用户点按，而不是悄悄跑掉或在对话里反问。
+         * 放在 onFinal 前面：调用方把 onFinal 当尾随 lambda 传，onFinal
+         * 必须是最后一个函数类型参数。
+         */
+        onApprovalRequest: (ApprovalRequest) -> Boolean =
+            { req -> JarvisAgent.onApprovalRequest?.invoke(req) ?: false },
         onFinal: (String) -> Unit,
     ): LocalBrain? {
         if (isRunning()) {
@@ -112,11 +122,19 @@ object BrainRunner {
             dispatcher = dispatcher,
             registry = CallExtensionRegistry(),
             market = MarketTools(),
-            onProgress = { prog -> if (isAlive()) onProgress(prog) },
+            // 显示方式一批：轨迹行除了推给悬浮球，也推给 MainActivity 对话下方的
+            // 状态行（JarvisAgent.onProgressText，前台才注册）。卡片出口同下。
+            onProgress = { prog ->
+                if (isAlive()) {
+                    onProgress(prog)
+                    JarvisAgent.onProgressText?.invoke(prog)
+                }
+            },
             onFinal = { reply ->
                 cleanup()
                 if (isAlive()) onFinal(reply)
             },
+            onApprovalRequest = { req -> if (isAlive()) onApprovalRequest(req) else false },
             onTurnEnd = { cleanup() },
         )
         brain = created

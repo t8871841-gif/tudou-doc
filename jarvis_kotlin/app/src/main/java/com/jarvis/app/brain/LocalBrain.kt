@@ -77,6 +77,14 @@ class LocalBrain(
     private val onProgress: (String) -> Unit,
     private val onFinal: (String) -> Unit,
     /**
+     * 显示方式一批：审批确认卡的出口。ASK 工具调用时，[runTool] 在这里把卡片
+     * 请求交给界面（MainActivity 在对话里插卡、等用户点按）。返回 true = 卡
+     * 已接手显示，大脑等点按结果；false = 没地方可弹（App 在后台），大脑不
+     * 等、直接让模型在对话里问（第 111 批的提示词行为）。默认不接——没有界
+     * 面的调用方（后台核验以外）ASK 退回提示词行为。
+     */
+    private val onApprovalRequest: (ApprovalRequest) -> Boolean = { false },
+    /**
      * A turn finished — whoever started it (user, a todo coming due, or a
      * silent one). JarvisAgent may use this for its own bookkeeping. Called on the loop thread; must not block.
      */
@@ -790,9 +798,8 @@ class LocalBrain(
                     return
                 }
 
-                if (reply.content.isBlank() && !internal) onProgress(narrate(tc.name))
                 val t0 = android.os.SystemClock.uptimeMillis()
-                val msg = runTool(tc, images, internal, kind.untrusted)
+                val msg = runTool(tc, images, internal, kind.untrusted, gen)
                 BrainTrace.tool(
                     gen, tc.name, ToolSchemas.methodOf(tc.name), tc.argumentsRaw,
                     msg.optString("content"), android.os.SystemClock.uptimeMillis() - t0,
@@ -827,9 +834,10 @@ class LocalBrain(
      *
      * **Everything this returns is English.** It is read by the model, not by
      * the user, and the model-facing set is English throughout — this is the
-     * other half of the dividing line inside this file, and it is the reason
-     * `narrate` above is a resource while these strings are literals. A reader
-     * who moves one across is breaking the other.
+     * other half of the dividing line inside this file: the Chinese the user
+     * sees (the trace line, the approval card) is built beside it in
+     * [toolVerb] / [ApprovalRequest], never by translating these strings.
+     * A reader who moves one across is breaking the other.
      *
      * The trap this creates is real and §9 of [LocalPrompt] exists for it: the
      * language a prompt is written in is the language the answer tends to come
@@ -842,39 +850,78 @@ class LocalBrain(
         images: MutableList<String>,
         silent: Boolean,
         untrusted: Boolean,
+        gen: Int,
     ): JSONObject {
-        val body: String = try {
-            val args = tc.argumentsOrNull()
-                ?: return toolMessage(
-                    tc.id,
-                    "The arguments were not valid JSON, so I did not run it. Raw: ${tc.argumentsRaw.take(300)}",
-                )
-            // Folding is intercepted here rather than dispatched, and the reason
-            // is that it is the one `note.*` call whose subject is *this*
-            // object's state: it names a stretch of [history] and rewrites it,
-            // and the dispatcher has no history to name or rewrite. Handling it
-            // in [JarvisDispatcher] would mean threading a reference to this
-            // brain through the service and back, to reach the two fields —
-            // [shownTurns] and [pendingFolds] — that only exist here.
-            //
-            // The gate comes with it: folding is for reviews only. A live turn
-            // must not fold, because folding is irreversible from the model's
-            // side and a user turn is not the moment to spend it. That check
-            // lives beside the state it protects rather than in the schema,
-            // which is static and cannot tell one turn kind from another.
-            if (ToolSchemas.methodOf(tc.name) == "note.fold" || tc.name == "note.fold") {
-                return toolMessage(tc.id, noteFold(args))
-            }
-            // Same two-name translation BodyWsClient does, and the same
-            // fallback: an extension registered its tool under one name and
-            // that name goes straight through to the dispatcher.
-            val builtin = ToolSchemas.methodOf(tc.name)
-            val method = builtin
-                ?: tc.name.takeIf { registry.hasMethod(it) }
-                ?: tc.name.takeIf { market.hasMethod(it) }
-                ?: return toolMessage(tc.id, "No such tool: ${tc.name}")
+        val args = tc.argumentsOrNull()
+            ?: return toolMessage(
+                tc.id,
+                "The arguments were not valid JSON, so I did not run it. Raw: ${tc.argumentsRaw.take(300)}",
+            )
+        // Folding is intercepted here rather than dispatched, and the reason
+        // is that it is the one `note.*` call whose subject is *this*
+        // object's state: it names a stretch of [history] and rewrites it,
+        // and the dispatcher has no history to name or rewrite. Handling it
+        // in [JarvisDispatcher] would mean threading a reference to this
+        // brain through the service and back, to reach the two fields —
+        // [shownTurns] and [pendingFolds] — that only exist here.
+        //
+        // The gate comes with it: folding is for reviews only. A live turn
+        // must not fold, because folding is irreversible from the model's
+        // side and a user turn is not the moment to spend it. That check
+        // lives beside the state it protects rather than in the schema,
+        // which is static and cannot tell one turn kind from another.
+        if (ToolSchemas.methodOf(tc.name) == "note.fold" || tc.name == "note.fold") {
+            return toolMessage(tc.id, noteFold(args))
+        }
+        // Same two-name translation BodyWsClient does, and the same
+        // fallback: an extension registered its tool under one name and
+        // that name goes straight through to the dispatcher.
+        val builtin = ToolSchemas.methodOf(tc.name)
+        val method = builtin
+            ?: tc.name.takeIf { registry.hasMethod(it) }
+            ?: tc.name.takeIf { market.hasMethod(it) }
+            ?: return toolMessage(tc.id, "No such tool: ${tc.name}")
 
+        // 显示方式一批：ASK 工具先过确认卡（只在有人看的回合里；静默回合只有
+        // note.*，到不了这里）。卡没地方可弹时不等，直接让模型在对话里问——
+        // 和第 111 批以前的行为一样。DENY 不在这里判——分发器门口已经拦了，
+        // 这里只读档位、给轨迹行报“未获批准”。
+        if (!silent && ToolApproval.mode(appContext, method) == ToolApproval.Mode.ASK) {
+            when (val decision = askApproval(method, tc.name, args, gen)) {
+                ApprovalRequest.Outcome.APPROVED -> { /* 点了同意，往下跑 */ }
+                ApprovalRequest.Outcome.DENIED -> return toolMessage(
+                    tc.id,
+                    "The user tapped Deny on the approval card for $method, so it was not run. Tell them you did not do it, and ask what they want instead.",
+                )
+                ApprovalRequest.Outcome.TIMEOUT -> return toolMessage(
+                    tc.id,
+                    "The approval card for $method timed out with no answer, so it was not run. Tell the user and ask whether to try again.",
+                )
+                ApprovalRequest.Outcome.CANCELLED -> return toolMessage(
+                    tc.id,
+                    "The turn was cancelled while waiting for approval of $method. Do not retry it.",
+                )
+                null -> return toolMessage(
+                    tc.id,
+                    "No approval card could be shown for $method — the user is not looking at the app right now. Ask them in chat whether to run it, and wait for their answer before calling it again.",
+                )
+            }
+        }
+
+        // 显示方式一批：工具调用轨迹。调之前一行“正在…”，调完一行结果首行
+        // （只读首行、不贴原文；屏幕类结果是 JSON，直接报“完成”）。两行都走
+        // onProgress——瞬时状态，不进对话记录、不朗读。
+        val verb = toolVerb(method)
+        val denied = ToolApproval.mode(appContext, method) == ToolApproval.Mode.DENY
+        if (!silent) onProgress("正在${verb}…")
+        val body: String = try {
             val result = dispatchWithTimeout(method, args, silent, untrusted)
+            if (!silent) {
+                onProgress(
+                    if (denied) "✗ ${verb}未获批准"
+                    else traceResultLine(result),
+                )
+            }
             when (result) {
                 is JSONObject -> {
                     extractImages(result, images)
@@ -889,9 +936,165 @@ class LocalBrain(
             }
         } catch (t: Throwable) {
             Log.w(TAG, "tool '${tc.name}' failed: ${t.message}")
+            if (!silent) onProgress("✗ ${verb}失败")
             "Failed: ${t.message ?: t.javaClass.simpleName}"
         }
         return toolMessage(tc.id, body.take(MAX_TOOL_CHARS))
+    }
+
+    /**
+     * 显示方式一批：ASK 工具的确认卡。建一张卡递给界面，等用户点按。
+     *
+     * 返回 null = 卡没地方可弹（App 在后台），调用方让模型在对话里问；
+     * 其余按点按/超时/取消返回，调用方把原因写进给模型的 tool 消息。
+     * 等待在循环线程上：[ApprovalRequest.awaitDecision] 每 200ms 醒一次
+     * 看这一轮是不是被取消了——submit 新话、点■、stop 都能让它提前结束。
+     */
+    private fun askApproval(
+        method: String,
+        toolName: String,
+        args: JSONObject,
+        gen: Int,
+    ): ApprovalRequest.Outcome? {
+        val request = ApprovalRequest(
+            method = method,
+            title = toolVerb(method),
+            toolName = toolName,
+            riskLabel = ToolApproval.riskLabel(ToolApproval.riskOf(method)),
+            paramsSummary = ApprovalRequest.summarizeParams(args),
+        )
+        val shown = try {
+            onApprovalRequest(request)
+        } catch (_: Throwable) {
+            false
+        }
+        if (!shown) return null
+        return request.awaitDecision(
+            isCancelled = { gen != generation.get() },
+            timeoutMs = ApprovalRequest.TIMEOUT_MS,
+        )
+    }
+
+    /**
+     * 显示方式一批：工具调用轨迹的动词。99 个工具各一行中文动作，对话下方
+     * 的状态行显示“正在查备忘…”。取不到的（扩展/市集工具）直接用方法名——
+     * 状态行宁可显示原文，也不编一个没根据的动作。
+     */
+    private fun toolVerb(method: String): String = when (method) {
+        "screen.ui_tree" -> "读屏幕"
+        "screen.screenshot" -> "截图"
+        "screen.tap", "screen.tap_id" -> "点按"
+        "screen.long_press", "screen.long_press_id" -> "长按"
+        "screen.swipe" -> "滑动"
+        "screen.type" -> "输入文字"
+        "screen.submit_input" -> "提交输入"
+        "screen.wait" -> "等屏幕变化"
+        "screen.look_region" -> "放大看"
+        "screen.global" -> "按系统键"
+        "device.launch" -> "打开应用"
+        "device.volume" -> "调音量"
+        "device.brightness" -> "调亮度"
+        "device.open_url" -> "打开链接"
+        "device.alarm" -> "设闹钟"
+        "device.alarm.modify" -> "打开闹钟"
+        "device.facts" -> "查设备信息"
+        "device.sensors" -> "读传感器"
+        "device.contacts" -> "查通讯录"
+        "device.dial" -> "拨号"
+        "device.connectivity" -> "查联网状态"
+        "device.battery" -> "查电量"
+        "device.apps" -> "查已装应用"
+        "device.location" -> "定位"
+        "device.steps" -> "查步数"
+        "device.sms.list" -> "查短信"
+        "device.sms.send" -> "发短信"
+        "device.call_log" -> "查通话记录"
+        "device.contacts.create" -> "新建联系人"
+        "device.health_check" -> "查设备健康"
+        "device.memory" -> "查内存"
+        "device.storage" -> "查存储"
+        "memo.create" -> "记备忘"
+        "memo.list" -> "查备忘"
+        "memo.search" -> "搜备忘"
+        "memo.update" -> "改备忘"
+        "memo.delete" -> "删备忘"
+        "memo.mark_done" -> "改备忘状态"
+        "mail.account_list" -> "查邮箱账号"
+        "mail.account_save" -> "存邮箱账号"
+        "mail.list" -> "查邮件"
+        "mail.read" -> "读邮件"
+        "mail.send" -> "发邮件"
+        "mail.delete" -> "删邮件"
+        "calendar.create" -> "建日程"
+        "calendar.delete" -> "删日程"
+        "calendar.list_calendars" -> "查日历"
+        "calendar.list_events" -> "查日程"
+        "calendar.open" -> "打开日程"
+        "calendar.search" -> "搜日程"
+        "calendar.update" -> "改日程"
+        "device.bluetooth.state" -> "查蓝牙"
+        "device.bluetooth.open" -> "开蓝牙"
+        "device.bluetooth.close" -> "关蓝牙"
+        "device.bluetooth.paired" -> "查已配对设备"
+        "device.bluetooth.connected" -> "查已连设备"
+        "device.bluetooth.nearby" -> "扫附近蓝牙"
+        "device.bluetooth.pair" -> "配对蓝牙"
+        "device.audit.activity" -> "查应用活动"
+        "device.audit.permissions" -> "查应用权限"
+        "device.audit.sensitive" -> "查敏感权限"
+        "device.audit.hidden" -> "查隐藏应用"
+        "device.time" -> "对时间"
+        "device.dnd.status" -> "查勿扰"
+        "device.dnd.set" -> "设勿扰"
+        "device.dnd.policy_settings" -> "开勿扰设置"
+        "device.flashlight.status" -> "查手电筒"
+        "device.flashlight.set" -> "开关手电筒"
+        "device.flashlight.toggle" -> "切换手电筒"
+        "device.permission_status" -> "查权限状态"
+        "device.settings.status" -> "查系统设置"
+        "device.settings.set_brightness" -> "调亮度"
+        "device.settings.set_auto_rotate" -> "设自动旋转"
+        "device.settings.set_user_rotation" -> "锁屏幕方向"
+        "device.settings.set_font_scale" -> "调字体"
+        "device.settings.set_screen_timeout" -> "设息屏"
+        "device.settings.set_haptic" -> "设触感"
+        "device.settings.set_touch_sounds" -> "设触摸音"
+        "device.settings.set_eye_comfort" -> "开护眼模式"
+        "device.settings.open_battery_optimization" -> "开电池优化"
+        "device.settings.open_battery_saver" -> "开省电设置"
+        "device.settings.open_date_time" -> "开日期时间设置"
+        "device.settings.open_hotspot" -> "开热点设置"
+        "device.settings.open_location" -> "开位置设置"
+        "device.volume.status" -> "查音量"
+        "device.volume.set_stream" -> "调音量"
+        "device.volume.adjust" -> "调音量"
+        "device.volume.set_ringer" -> "设铃声模式"
+        "device.volume.set_stream_muted" -> "静音"
+        "device.volume.set_all_muted" -> "全部静音"
+        "device.wifi.status" -> "查 Wi-Fi"
+        "device.wifi.scan" -> "扫 Wi-Fi"
+        "device.wifi.connect" -> "连 Wi-Fi"
+        "device.wifi.disconnect" -> "断开 Wi-Fi"
+        "device.wifi.forget" -> "忘掉 Wi-Fi"
+        "device.wifi.configured" -> "查已保存网络"
+        "device.wifi.set_enabled" -> "开关 Wi-Fi"
+        else -> method
+    }
+
+    /**
+     * 显示方式一批：工具调用轨迹的收尾行。结果是纯文本时只取首行（“备忘 3 条”、
+     * “短信 5 条”这类本来就是一行摘要的，照原样显示）；屏幕类结果是 JSON、
+     * 或结果为空时只报“完成”，不把原文贴上状态行。
+     */
+    private fun traceResultLine(result: Any?): String {
+        val s = when (result) {
+            is String -> result
+            is JSONObject, is JSONArray -> null
+            null -> null
+            else -> result.toString()
+        }?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        if (s.isEmpty() || s.startsWith("{") || s.startsWith("[")) return "✓ 完成"
+        return "✓ " + s.take(48)
     }
 
     /**
@@ -1332,49 +1535,6 @@ class LocalBrain(
 
     private fun isBoundary(msg: JSONObject): Boolean =
         msg.optString("role") == "user" && msg.opt("content") is String
-
-    // ------------------------------------------------------------------
-    // narration
-    // ------------------------------------------------------------------
-
-    /**
-     * The subtitle line for a tool the model called without saying anything.
-     *
-     * Same job as the cloud's `BodyRemoteTool.execute` progress line: the model
-     * narrates most turns, but on the ones it doesn't, the user is looking at a
-     * ball that has gone quiet in the middle of a task.
-     *
-     * Every branch but the last is a resource: this text goes to
-     * `FloatingWindowUi.setSubtitle`, which is chrome. The tool *name* in the
-     * fallback is an identifier and is passed through as it is, which is also
-     * why it reads oddly in an English interface and does so on purpose — it
-     * matches what a log line or a tool error would call the same thing.
-     */
-    private fun narrate(toolName: String): String = when {
-        toolName.startsWith("get_screen") -> AppLocale.str(appContext, R.string.narrate_get_screen)
-        toolName == "take_screenshot" || toolName == "zoom_screen_region" ->
-            AppLocale.str(appContext, R.string.narrate_screenshot)
-        toolName.startsWith("tap_") -> AppLocale.str(appContext, R.string.narrate_tap)
-        toolName.startsWith("long_press") -> AppLocale.str(appContext, R.string.narrate_long_press)
-        toolName.startsWith("swipe") -> AppLocale.str(appContext, R.string.narrate_swipe)
-        toolName == "type_text" || toolName == "fill_secret" ->
-            AppLocale.str(appContext, R.string.narrate_type)
-        toolName == "submit_input" -> AppLocale.str(appContext, R.string.narrate_submit)
-        toolName == "wait_for_screen" -> AppLocale.str(appContext, R.string.narrate_wait)
-        toolName == "launch_app" || toolName == "open_url" ->
-            AppLocale.str(appContext, R.string.narrate_launch)
-        toolName == "system_action" -> AppLocale.str(appContext, R.string.narrate_system)
-        toolName == "show_html" -> AppLocale.str(appContext, R.string.narrate_show_html)
-        toolName == "list_pages" || toolName == "get_page" ->
-            AppLocale.str(appContext, R.string.narrate_pages)
-        toolName == "get_topic" || toolName == "list_topics" ->
-            AppLocale.str(appContext, R.string.narrate_topics)
-        toolName == "camera_turn" -> AppLocale.str(appContext, R.string.narrate_camera)
-        toolName.startsWith("dog_") -> AppLocale.str(appContext, R.string.narrate_dog)
-        toolName == "market_search" -> AppLocale.str(appContext, R.string.narrate_market_search)
-        toolName == "market_call" -> AppLocale.str(appContext, R.string.narrate_market_call)
-        else -> AppLocale.str(appContext, R.string.narrate_default, toolName)
-    }
 
     /**
      * The clock that rides in on every user message.

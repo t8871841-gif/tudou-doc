@@ -62,6 +62,7 @@ import androidx.webkit.WebViewAssetLoader
 import com.jarvis.app.asr.OfflineAsr
 import com.jarvis.app.asr.OfflineAsrSession
 import com.jarvis.app.asr.VoiceNoteRecorder
+import com.jarvis.app.brain.ApprovalRequest
 import com.jarvis.app.brain.SpeechMood
 import com.jarvis.app.brain.ToolApproval
 import com.jarvis.app.command.MemoCommands
@@ -134,6 +135,9 @@ class MainActivity : Activity() {
 
     private lateinit var statusView: TextView
     private lateinit var detailView: TextView
+    // 显示方式一批：工具调用轨迹行（对话下方的小字状态行）+ 当前没决议的确认卡。
+    private lateinit var traceView: TextView
+    private var pendingApproval: ApprovalRequest? = null
     private var orbSwitch: android.widget.Switch? = null
     private var orbSwitchUpdating = false
     // jk-v66 前台拉起：待代开的包名队列（M49：单个字段连续拉起会丢第一个）+ 是否已 resumed
@@ -411,13 +415,22 @@ class MainActivity : Activity() {
         // sendChat/askChatCustom，都落进 addBubble；只在回调里推会漏掉打字回复）。
         JarvisAgent.onStateChanged = { s -> main.post { onAgentStateChanged(s); pushHudState(s) } }
         // 真机反馈（jk-v11）：语音问答同步进对话——用户的话和回复都落成气泡
-        JarvisAgent.onUserText = { t -> runOnUiThread { addBubble(t, mine = true) } }
-        JarvisAgent.onReplyText = { t -> runOnUiThread { addBubble(t, mine = false) } }
+        JarvisAgent.onUserText = { t -> runOnUiThread { clearTraceLine(); addBubble(t, mine = true) } }
+        JarvisAgent.onReplyText = { t -> runOnUiThread { clearTraceLine(); addBubble(t, mine = false) } }
         // 差距 17：收音中途文字只推 HUD 字幕 PARTIAL（打字行 transient），不定稿、
         // 不进 addBubble、不记 ChatHistory；定稿（FINAL）仍走 onUserText → addBubble。
         JarvisAgent.onPartialText = { t -> runOnUiThread { pushHudSubtitle("you", t, SubtitleKind.PARTIAL) } }
         // 语音指令动 HUD 的桥：本地指令层（拆解等）把 JS 串交过来，在主线程喂给 HUD WebView。
         JarvisAgent.onRunHudJs = { js -> runOnUiThread { hudWebView.evaluateJavascript(js, null) } }
+        // 显示方式一批：大脑调工具时的轨迹行 + 审批确认卡。轨迹行只显示最新一行，
+        // 最终回复一到就清掉（见上面 onUserText/onReplyText 里的 clearTraceLine）；
+        // 确认卡只在 Activity 在前台时接——切后台时返回 false，大脑不等卡、
+        // 直接让模型在对话里问（第 111 批的提示词行为）。
+        JarvisAgent.onProgressText = { t -> runOnUiThread { showTraceLine(t) } }
+        JarvisAgent.onApprovalRequest = { req ->
+            if (!isResumed) false
+            else { runOnUiThread { showApprovalCard(req) }; true }
+        }
         onAgentStateChanged(JarvisAgent.currentState())
 
         // S28：进程被杀/旋转后按保存的状态重建面板（对话记录在 ChatHistory 单例里落盘，
@@ -2421,6 +2434,142 @@ class MainActivity : Activity() {
         refreshOriloChat() // 对话区同步清空，只留问候语。
     }
 
+    // ---------- 显示方式一批：工具调用轨迹行 + 审批确认卡 ----------
+
+    /** 工具调用轨迹行：只显示最新一行。最终回复/新一轮开始时清掉（见 onCreate 里的注册）。颜色跟档走：水滴档背景是亮的，用黑 38%；经典档背景是暗的，用白 38%。 */
+    private fun showTraceLine(text: String) {
+        if (!::traceView.isInitialized) return
+        traceView.setTextColor(if (JarvisPrefs.isOriloStyle(this)) 0x61000000.toInt() else 0x61FFFFFF.toInt())
+        traceView.text = text
+        traceView.visibility = View.VISIBLE
+    }
+
+    private fun clearTraceLine() {
+        if (!::traceView.isInitialized) return
+        traceView.text = ""
+        traceView.visibility = View.GONE
+    }
+
+    /** 确认卡里要改的控件：决议落定时改标题、禁用两个钮。 */
+    private class ApprovalCardViews(val title: TextView, val approve: Button, val deny: Button)
+
+    /**
+     * 审批确认卡（FoneClaw 确认卡）：ASK 工具调用时大脑把请求递过来，这里在
+     * 对话里插一张卡——工具动作 + 模型叫的名字 + 风险 + 脱敏后的参数，同意/
+     * 拒绝两个钮。点按结果回填给等着的大脑（ApprovalRequest.resolve）；
+     * 卡片留在对话里当一条已决记录，不进 ChatHistory、不推 HUD 字幕、不朗读。
+     * 经典档插 chatList，Orilo 档插 oriloChatList；卡片必让用户看到，所以
+     * 不管用户滚到哪都滑到底（与 addBubble 的“只在底部附近才滑”不同）。
+     */
+    private fun showApprovalCard(req: ApprovalRequest): Boolean {
+        if (isFinishing || isDestroyed) {
+            // 界面已经没了：当成取消，让大脑不等满超时。
+            req.resolve(ApprovalRequest.Outcome.CANCELLED)
+            return false
+        }
+        val orilo = JarvisPrefs.isOriloStyle(this)
+        if ((orilo && !::oriloChatList.isInitialized) || (!orilo && !::chatList.isInitialized)) {
+            req.resolve(ApprovalRequest.Outcome.CANCELLED)
+            return false
+        }
+        pendingApproval = req
+        // 颜色跟档走：水滴档对话是黑字直接印在亮背景上，卡用白底黑字；经典档
+        // 背景是暗的，卡用白 20% 底白字（与经典气泡同款）。
+        val titleColor = if (orilo) Color.BLACK else Color.WHITE
+        val subColor = if (orilo) 0xB3000000.toInt() else 0xB3FFFFFF.toInt()
+        val cardColor = if (orilo) 0xD9FFFFFF.toInt() else 0x33FFFFFF.toInt()
+        val titleView = TextView(this).apply {
+            text = "确认执行：${req.title}"
+            textSize = 15f
+            setTextColor(titleColor)
+        }
+        val subView = TextView(this).apply {
+            text = "${req.toolName} · ${req.riskLabel}"
+            textSize = 11f
+            setTextColor(subColor)
+            setPadding(0, dp(4), 0, 0)
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            background = GradientDrawable().apply {
+                setColor(cardColor)
+                cornerRadius = dp(12).toFloat()
+            }
+            addView(titleView)
+            addView(subView)
+            if (req.paramsSummary.isNotEmpty()) {
+                addView(TextView(this@MainActivity).apply {
+                    text = req.paramsSummary
+                    textSize = 12f
+                    setTextColor(subColor)
+                    setPadding(0, dp(6), 0, 0)
+                    maxLines = 2
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                })
+            }
+        }
+        val approveBtn = Button(this).apply {
+            text = "同意"
+            textSize = 14f
+            setOnClickListener { req.approve() }
+        }
+        val denyBtn = Button(this).apply {
+            text = "拒绝"
+            textSize = 14f
+            setOnClickListener { req.deny() }
+        }
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+            addView(
+                approveBtn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(4)
+                },
+            )
+            addView(
+                denyBtn,
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(4)
+                },
+            )
+        }
+        card.addView(btnRow)
+        card.tag = ApprovalCardViews(titleView, approveBtn, denyBtn)
+        // 决议从哪条线来都标卡：用户点按（主线程）或超时/取消（大脑循环线程，
+        // 这里转回主线程再碰 View）。
+        req.onResolved = { outcome -> runOnUiThread { markApprovalDecided(card, req, outcome) } }
+        val list = if (orilo) oriloChatList else chatList
+        list.addView(
+            card,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply { topMargin = dp(6); bottomMargin = dp(6) },
+        )
+        if (orilo) scrollOriloChatToBottom()
+        else if (::chatScroll.isInitialized) chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+        return true
+    }
+
+    /** 确认卡已决：改标题、禁用两个钮。Activity 已销毁时不碰 View。 */
+    private fun markApprovalDecided(card: View, req: ApprovalRequest, outcome: ApprovalRequest.Outcome) {
+        if (isDestroyed || isFinishing) return
+        if (pendingApproval === req) pendingApproval = null
+        val views = card.tag as? ApprovalCardViews ?: return
+        views.title.text = when (outcome) {
+            ApprovalRequest.Outcome.APPROVED -> "✓ 已同意：${req.title}"
+            ApprovalRequest.Outcome.DENIED -> "✗ 已拒绝：${req.title}"
+            ApprovalRequest.Outcome.TIMEOUT -> "已超时，未执行：${req.title}"
+            ApprovalRequest.Outcome.CANCELLED -> "已取消，未执行：${req.title}"
+        }
+        views.approve.isEnabled = false
+        views.deny.isEnabled = false
+        views.approve.alpha = 0.5f
+        views.deny.alpha = 0.5f
+    }
+
     /** S23：只有 submitText 受理成功后才清输入框；被上一条占用时文字保留，并提示稍等。 */
     /** 附件（2026-11-14）：弹系统文件选择器，任意类型；拿持久授权，下次打开还能读。 */
     private fun openAttachPicker() {
@@ -3020,6 +3169,18 @@ class MainActivity : Activity() {
             setPadding(0, dp(4), 0, 0)
         }
         addView(detailView)
+        // 显示方式一批：工具调用轨迹行——大脑调工具时这里显示“正在查备忘…”、
+        // 查完显示结果首行；最终回复一到就清掉。不进对话记录、不朗读、不占气泡。
+        traceView = TextView(this@MainActivity).apply {
+            textSize = 11f
+            setTextColor(0x61FFFFFF.toInt())
+            gravity = Gravity.CENTER
+            setPadding(0, dp(2), 0, 0)
+            maxLines = 1
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE
+        }
+        addView(traceView)
     }
 
     /** M52：输入行展开/收起的唯一入口，展开时显示键盘、收起时隐藏键盘（返回键也走这里）。 */
@@ -4789,6 +4950,11 @@ class MainActivity : Activity() {
         JarvisAgent.onPartialText = null
         JarvisAgent.onReplyText = null
         JarvisAgent.onRunHudJs = null
+        JarvisAgent.onProgressText = null
+        JarvisAgent.onApprovalRequest = null
+        // 显示方式一批：有确认卡在等点按时放掉——大脑不等满超时，直接按取消走。
+        pendingApproval?.takeIf { !it.isResolved }?.resolve(ApprovalRequest.Outcome.CANCELLED)
+        pendingApproval = null
         uiScope.cancel()
         super.onDestroy()
     }

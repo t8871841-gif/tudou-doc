@@ -8,6 +8,7 @@ import android.os.Looper
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.jarvis.app.asr.OfflineAsrSession
+import com.jarvis.app.brain.ApprovalRequest
 import com.jarvis.app.brain.SpeechMood
 import com.jarvis.app.device.CallState
 import com.jarvis.app.wake.WakeWordEngine
@@ -71,6 +72,17 @@ object JarvisAgent {
      *  本地指令里动 HUD 的那几条会自己回绝，不硬调）。 */
     @Volatile
     var onRunHudJs: ((String) -> Unit)? = null
+
+    // 显示方式一批：工具调用轨迹行 + 审批确认卡的出口。MainActivity 在前台时注册：
+    // onProgressText 把大脑的瞬时状态（“正在查备忘…”）推到对话下方的状态行；
+    // onApprovalRequest 收到 ASK 工具的确认卡请求，在对话里插卡等用户点按，
+    // 返回 true = 卡已接手（大脑等点按），false = 没地方可弹（App 在后台，
+    // 大脑不等、直接让模型在对话里问）。两个都是主线程回调。
+    @Volatile
+    var onProgressText: ((String) -> Unit)? = null
+
+    @Volatile
+    var onApprovalRequest: ((ApprovalRequest) -> Boolean)? = null
 
     fun currentState(): String = state
 

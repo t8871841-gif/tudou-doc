@@ -13,9 +13,10 @@ import com.jarvis.app.net.ToolSchemas
  *
  * 三档的意思：
  * - AUTO（自动放行）：分发器直接跑，提示词里不提。
- * - ASK（每次确认）：分发器照常放行——“先问用户”是提示词层的事
- *   （见 [promptSummary]），分发器里加等待会卡住任务脑，所以 ASK
- *   不在这里拦。模型读到提示词后，先在对话里问用户、等答复再调。
+ * - ASK（每次确认）：分发器照常放行，大脑在调之前弹一张确认卡、等用户
+ *   点按（见 LocalBrain.askApproval；卡在对话里，工具名 + 脱敏参数 +
+ *   风险，同意/拒绝两个钮）。分发器里不加等待——等在循环线程上，不卡
+ *   分发；卡没地方可弹（App 在后台）时才退回提示词行为：模型在对话里问。
  * - DENY（拒绝）：分发器门口拦下，返回“未获批准”，模型也从提示词
  *   里知道绝不能调、也不能换个工具绕过去。
  *
@@ -227,8 +228,9 @@ object ToolApproval {
     }
 
     /**
-     * 给系统提示词的审批摘要（英文，模型读）：DENY 的工具绝不能调，ASK 的
-     * 工具调之前先在对话里问用户。两边都空时返回 ""，提示词里不加这一节。
+     * 给系统提示词的审批摘要（英文，模型读）：DENY 的工具绝不能调；ASK 的
+     * 工具调之前会弹确认卡等用户点按，模型不用先在对话里问（卡没地方可弹
+     * 时 tool 结果会说，让模型再问）。两边都空时返回 ""，提示词里不加这一节。
      * LocalBrain.systemPrompt() 每轮经 reseatPersona() 比对，设置改了下一轮
      * 就生效，只丢一次前缀缓存（与场景切换同款代价）。
      */
@@ -249,7 +251,7 @@ object ToolApproval {
             denied.forEach { sb.append("- ").append(it).append('\n') }
         }
         if (asked.isNotEmpty()) {
-            sb.append("Tools that need a yes first — before calling one of these, ask the user in chat and wait for their answer; do not call it in the same turn you ask:\n")
+            sb.append("Tools that need a yes first — when you call one of these, a confirmation card appears in the chat and the call waits for the user to tap Approve or Deny; do not ask in chat first, the card is the question. If the card cannot be shown, the tool result will say so — then ask the user in chat and wait for their answer before calling it again:\n")
             asked.forEach { sb.append("- ").append(it).append('\n') }
         }
         sb.append("Everything else is approved to call freely when the job needs it.")

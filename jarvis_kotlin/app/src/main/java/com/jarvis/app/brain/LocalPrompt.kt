@@ -404,6 +404,11 @@ Entering and leaving: `enter_scene` / `exit_scene`, and say one sentence when yo
      * the call. Blank means nothing is denied or gated, and the section is
      * left out entirely — the common case costs nothing.
      *
+     * §15 (summaries, not raw dumps, 显示方式一批) rides with it as a
+     * constant: the rule has to hold even when no approval is set, so it is
+     * appended unconditionally rather than inside the §14 block — same bytes
+     * every turn, so the prefix cache survives.
+     *
      * Returns [TEXT] unchanged for a blank persona, so the two looks without one
      * pay literally nothing — same byte-for-byte prefix they had before this
      * existed.
@@ -436,6 +441,13 @@ The user controls each tool there: AUTO (call freely), ASK (ask them in chat fir
 
 """.trimIndent() + approvalSummary
         }
+        // §15 是常数（与 TEXT 同款：每轮字节相同，前缀缓存不受影响）。它不依赖
+        // 审批设置，所以不跟 §14 一起省略——没设任何审批时也要生效。
+        out += "\n\n" + """
+### 15. Summaries, not raw dumps
+
+After reading mail, SMS, memos or calendar events, answer with a short summary — who it is from, what it is about, what needs doing — and do not paste the raw message, mail or memo text unless the user explicitly asks for the full text. A daily brief is the same: one short summary grouped by what needs action, what is scheduled, what changed, and the next step — raw content only on request.
+""".trimIndent()
         return out
     }
 }
