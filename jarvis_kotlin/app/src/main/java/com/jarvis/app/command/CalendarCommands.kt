@@ -29,8 +29,10 @@
 package com.jarvis.app.command
 
 import android.Manifest
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.CalendarContract
 import com.jarvis.app.AuditLog
@@ -380,6 +382,484 @@ object CalendarCommands {
         val timeText = SimpleDateFormat("M月d日 HH:mm", Locale.US).format(Date(st.atMs))
         AuditLog.append(ctx, "本地指令", "设闹钟：$label", "已排在 $dayHint$timeText（编号 $id）")
         speak("好，$dayHint$timeText 叫你$label，编号 $id，要取消就说「取消提醒 $id」")
+    }
+
+    // ------------------------------------------------------------------
+    // FoneClaw 工具层（第 113 批）：calendar_* 七个，目录 1:1。
+    //
+    // 与上面口语命令的区别：这里是模型调的工具，时间按目录要求用
+    // startLocalDateTime / endLocalDateTime（yyyy-MM-dd HH:mm[:ss]，
+    // 本机时区），不由模型算 epoch 毫秒；calendarId=0 = 全部日历
+    // （建日程时 0 = 主日历）；提醒默认 30 分钟；删、改都先按 id 查到
+    // 再动手，查不到如实报，不猜。
+    // ------------------------------------------------------------------
+
+    private const val CAL_READ_HINT = "没有日历读权限：请到设置 → 功能自检页点「申请日历权限」，给了之后再查"
+    private const val CAL_WRITE_HINT = "没有日历写权限：请到设置 → 功能自检页点「申请日历权限」，给了之后再改"
+
+    private data class ToolEvent(
+        val id: Long,
+        val title: String,
+        val beginMs: Long,
+        val endMs: Long,
+        val location: String,
+        val description: String,
+        val allDay: Boolean,
+        val calendarId: Long,
+        val calendarName: String,
+    )
+
+    /** 目录的时间格式：yyyy-MM-dd HH:mm[:ss]，本机时区；只写到日也认。 */
+    private fun parseLocalDateTime(raw: String): Long? {
+        val t = raw.trim()
+        if (t.isEmpty()) return null
+        val fmts = arrayOf("yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm", "yyyy-MM-dd")
+        for (f in fmts) {
+            runCatching {
+                val sdf = SimpleDateFormat(f, Locale.US)
+                sdf.isLenient = false
+                return sdf.parse(t)?.time
+            }
+        }
+        return null
+    }
+
+    /** 全天事件的日期：UTC 午夜（Android 全天事件的规矩）。 */
+    private fun parseAllDayDate(raw: String): Long? {
+        val t = raw.trim().take(10)
+        if (t.length != 10) return null
+        return runCatching {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            sdf.timeZone = java.util.TimeZone.getTimeZone("UTC")
+            sdf.isLenient = false
+            sdf.parse(t)?.time
+        }.getOrNull()
+    }
+
+    private fun fmtToolTime(ms: Long): String =
+        SimpleDateFormat("M月d日 HH:mm", Locale.US).format(Date(ms))
+
+    private fun fmtToolEvent(e: ToolEvent): String {
+        val day = SimpleDateFormat("M月d日", Locale.US).format(Date(e.beginMs))
+        val range = if (e.allDay) "全天" else {
+            val s = SimpleDateFormat("HH:mm", Locale.US).format(Date(e.beginMs))
+            val en = SimpleDateFormat("HH:mm", Locale.US).format(Date(e.endMs))
+            "$s-$en"
+        }
+        val loc = if (e.location.isNotBlank()) "（${e.location}）" else ""
+        val cal = if (e.calendarName.isNotBlank()) " [${e.calendarName}]" else ""
+        return "[#${e.id}] $day $range ${e.title}$loc$cal"
+    }
+
+    /**
+     * 按时间段查日程（Instances 表展开周期事件）。calendarId=0 查全部，
+     * 否则只留该日历的；keyword 非空时在标题/正文/地点里模糊找。
+     * 日历名要另外查：Instances 的投影里不带日历 id，这里按 EVENT_ID
+     * 批量去 Events 表取 CALENDAR_ID，再去 Calendars 表取名字。
+     */
+    private fun queryToolEvents(
+        ctx: Context,
+        fromMs: Long,
+        toMs: Long,
+        calendarId: Long,
+        keyword: String,
+    ): List<ToolEvent> {
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon()
+            .appendPath(fromMs.toString())
+            .appendPath(toMs.toString())
+            .build()
+        val sel: String?
+        val selArgs: Array<String>?
+        val kw = keyword.trim()
+        if (kw.isNotEmpty()) {
+            val like = "%$kw%"
+            sel = "(${CalendarContract.Instances.TITLE} LIKE ? OR " +
+                "${CalendarContract.Instances.DESCRIPTION} LIKE ? OR " +
+                "${CalendarContract.Instances.EVENT_LOCATION} LIKE ?)"
+            selArgs = arrayOf(like, like, like)
+        } else {
+            sel = null
+            selArgs = null
+        }
+        data class Row(
+            val id: Long, val title: String, val beginMs: Long, val endMs: Long,
+            val location: String, val description: String,
+        )
+        val rows = ArrayList<Row>()
+        runCatching {
+            ctx.contentResolver.query(
+                uri,
+                arrayOf(
+                    CalendarContract.Instances.EVENT_ID,
+                    CalendarContract.Instances.TITLE,
+                    CalendarContract.Instances.BEGIN,
+                    CalendarContract.Instances.END,
+                    CalendarContract.Instances.EVENT_LOCATION,
+                    CalendarContract.Instances.DESCRIPTION,
+                ),
+                sel, selArgs,
+                CalendarContract.Instances.BEGIN + " ASC",
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    rows.add(
+                        Row(
+                            id = c.getLong(0),
+                            title = c.getString(1) ?: "",
+                            beginMs = c.getLong(2),
+                            endMs = c.getLong(3),
+                            location = c.getString(4) ?: "",
+                            description = c.getString(5) ?: "",
+                        )
+                    )
+                }
+            }
+        }
+        if (rows.isEmpty()) return emptyList()
+        // 批量取每个事件的日历 id 与全天标志（Events 表），再批量取日历名
+        // （Calendars 表）。全天标志不从 Instances 投影里取——Events 表
+        // 才是它的正主，少一分 provider 拒投影的风险。
+        val calIdByEvent = HashMap<Long, Long>()
+        val allDayByEvent = HashMap<Long, Boolean>()
+        val idList = rows.map { it.id }.distinct()
+        runCatching {
+            val ph = idList.joinToString(",") { "?" }
+            ctx.contentResolver.query(
+                CalendarContract.Events.CONTENT_URI,
+                arrayOf(
+                    CalendarContract.Events._ID,
+                    CalendarContract.Events.CALENDAR_ID,
+                    CalendarContract.Events.ALL_DAY,
+                ),
+                "${CalendarContract.Events._ID} IN ($ph)",
+                idList.map { it.toString() }.toTypedArray(),
+                null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    calIdByEvent[c.getLong(0)] = c.getLong(1)
+                    allDayByEvent[c.getLong(0)] = c.getInt(2) == 1
+                }
+            }
+        }
+        val calNameById = HashMap<Long, String>()
+        runCatching {
+            ctx.contentResolver.query(
+                CalendarContract.Calendars.CONTENT_URI,
+                arrayOf(
+                    CalendarContract.Calendars._ID,
+                    CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                ),
+                null, null, null,
+            )?.use { c ->
+                while (c.moveToNext()) calNameById[c.getLong(0)] = c.getString(1) ?: ""
+            }
+        }
+        return rows
+            .map {
+                val cid = calIdByEvent[it.id] ?: -1L
+                ToolEvent(
+                    id = it.id, title = it.title, beginMs = it.beginMs, endMs = it.endMs,
+                    location = it.location, description = it.description,
+                    allDay = allDayByEvent[it.id] ?: false,
+                    calendarId = cid, calendarName = calNameById[cid] ?: "",
+                )
+            }
+            .filter { calendarId <= 0 || it.calendarId == calendarId }
+    }
+
+    private fun addReminder(ctx: Context, eventId: Long, minutes: Int) {
+        if (minutes < 0) return
+        val cv = ContentValues().apply {
+            put(CalendarContract.Reminders.EVENT_ID, eventId)
+            put(CalendarContract.Reminders.MINUTES, minutes)
+            put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+        }
+        runCatching { ctx.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, cv) }
+    }
+
+    private fun readEventRow(ctx: Context, eventId: Long): ToolEvent? {
+        var row: ToolEvent? = null
+        runCatching {
+            ctx.contentResolver.query(
+                CalendarContract.Events.CONTENT_URI,
+                arrayOf(
+                    CalendarContract.Events._ID,
+                    CalendarContract.Events.TITLE,
+                    CalendarContract.Events.DTSTART,
+                    CalendarContract.Events.DTEND,
+                    CalendarContract.Events.EVENT_LOCATION,
+                    CalendarContract.Events.DESCRIPTION,
+                    CalendarContract.Events.ALL_DAY,
+                    CalendarContract.Events.CALENDAR_ID,
+                ),
+                "${CalendarContract.Events._ID}=?",
+                arrayOf(eventId.toString()),
+                null,
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    row = ToolEvent(
+                        id = c.getLong(0),
+                        title = c.getString(1) ?: "",
+                        beginMs = c.getLong(2),
+                        endMs = c.getLong(3),
+                        location = c.getString(4) ?: "",
+                        description = c.getString(5) ?: "",
+                        allDay = c.getInt(6) == 1,
+                        calendarId = c.getLong(7),
+                        calendarName = "",
+                    )
+                }
+            }
+        }
+        return row
+    }
+
+    // ---------- calendar_create ----------
+
+    /** 建日程：起止都必填（目录原话：没法定时长就问，不编）；提醒默认 30 分钟。 */
+    fun createEventTool(
+        ctx: Context,
+        title: String,
+        startLocalDateTime: String,
+        endLocalDateTime: String,
+        location: String,
+        description: String,
+        calendarId: Long,
+        allDay: Boolean,
+        reminderMinutes: Int,
+    ): String {
+        if (!hasPermission(ctx, Manifest.permission.WRITE_CALENDAR)) return CAL_WRITE_HINT
+        if (title.isBlank()) return "calendar_create 需要标题"
+        val startMs: Long
+        val endMs: Long
+        if (allDay) {
+            val s = parseAllDayDate(startLocalDateTime)
+                ?: return "全天事件的开始日期要写成 yyyy-MM-dd"
+            startMs = s
+            endMs = parseAllDayDate(endLocalDateTime) ?: (s + 86_400_000L)
+        } else {
+            val s = parseLocalDateTime(startLocalDateTime)
+                ?: return "开始时间要写成 yyyy-MM-dd HH:mm（比如 2026-12-03 15:00）"
+            val e = parseLocalDateTime(endLocalDateTime)
+                ?: return "calendar_create 需要结束时间：目录不让编时长，问用户要一个结束时间再建"
+            if (e <= s) return "结束时间比开始还早，建不了"
+            startMs = s
+            endMs = e
+        }
+        val calId = if (calendarId > 0) calendarId else primaryCalendarId(ctx)
+        val cv = ContentValues().apply {
+            put(CalendarContract.Events.CALENDAR_ID, calId)
+            put(CalendarContract.Events.TITLE, title.trim())
+            put(CalendarContract.Events.DTSTART, startMs)
+            put(CalendarContract.Events.DTEND, endMs)
+            put(
+                CalendarContract.Events.EVENT_TIMEZONE,
+                if (allDay) "UTC" else java.util.TimeZone.getDefault().id,
+            )
+            put(CalendarContract.Events.ALL_DAY, if (allDay) 1 else 0)
+            if (location.isNotBlank()) put(CalendarContract.Events.EVENT_LOCATION, location.trim())
+            if (description.isNotBlank()) put(CalendarContract.Events.DESCRIPTION, description.trim())
+        }
+        val uri = runCatching {
+            ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, cv)
+        }.getOrNull() ?: return "这条没写进日历，可能是日历应用的问题，再试一次"
+        val eventId = uri.lastPathSegment?.toLongOrNull() ?: -1L
+        if (eventId > 0) addReminder(ctx, eventId, reminderMinutes)
+        val actual = if (allDay) {
+            SimpleDateFormat("M月d日", Locale.US).format(Date(startMs)) + " 全天"
+        } else {
+            "${fmtToolTime(startMs)}-${SimpleDateFormat("HH:mm", Locale.US).format(Date(endMs))}"
+        }
+        return "已记到日历：$actual ${title.trim()}（#${eventId}）"
+    }
+
+    // ---------- calendar_delete ----------
+
+    /** 按 id 删一个日程：先查到标题再删，查不到如实报。 */
+    fun deleteEventTool(ctx: Context, eventId: Long): String {
+        if (!hasPermission(ctx, Manifest.permission.WRITE_CALENDAR)) return CAL_WRITE_HINT
+        if (eventId <= 0) return "calendar_delete 需要 calendar_list_events / calendar_search 返回的 eventId"
+        val old = readEventRow(ctx, eventId)
+            ?: return "没找到 #$eventId 这个日程，先查一下（calendar_list_events / calendar_search）再删"
+        val n = runCatching {
+            ctx.contentResolver.delete(
+                CalendarContract.Events.CONTENT_URI,
+                "${CalendarContract.Events._ID}=?",
+                arrayOf(eventId.toString()),
+            )
+        }.getOrDefault(0)
+        if (n <= 0) return "「${old.title}」（#$eventId）没删掉，可能是日历应用的问题"
+        return "已删日程「${old.title}」（#$eventId，${fmtToolTime(old.beginMs)}）"
+    }
+
+    // ---------- calendar_list_calendars ----------
+
+    /** 列可写的日历（让用户挑，不默认 calendarId=1 就是目标日历）。 */
+    fun listCalendarsTool(ctx: Context): String {
+        if (!hasPermission(ctx, Manifest.permission.READ_CALENDAR)) return CAL_READ_HINT
+        val rows = ArrayList<String>()
+        runCatching {
+            ctx.contentResolver.query(
+                CalendarContract.Calendars.CONTENT_URI,
+                arrayOf(
+                    CalendarContract.Calendars._ID,
+                    CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
+                    CalendarContract.Calendars.ACCOUNT_NAME,
+                    CalendarContract.Calendars.CAL_ACCESS_LEVEL,
+                    CalendarContract.Calendars.IS_PRIMARY,
+                ),
+                null, null, null,
+            )?.use { c ->
+                while (c.moveToNext()) {
+                    // 可写 = 贡献者及以上（CAL_ACCESS_CONTRIBUTOR=500）。
+                    val level = c.getInt(3)
+                    if (level < CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR) continue
+                    val id = c.getLong(0)
+                    val name = c.getString(1) ?: ""
+                    val account = c.getString(2) ?: ""
+                    val primary = if (c.getInt(4) == 1) "（主日历）" else ""
+                    rows.add("[#$id] $name — $account$primary")
+                }
+            }
+        }
+        if (rows.isEmpty()) return "没找到可写的日历"
+        return "可写的日历 ${rows.size} 个：\n" + rows.joinToString("\n")
+    }
+
+    // ---------- calendar_list_events ----------
+
+    /** 按时间段列日程（默认最近 24 小时到往后 7 天，不猜 calendarId 就用 0）。 */
+    fun listEventsTool(
+        ctx: Context,
+        startLocalDateTime: String,
+        endLocalDateTime: String,
+        calendarId: Long,
+    ): String {
+        if (!hasPermission(ctx, Manifest.permission.READ_CALENDAR)) return CAL_READ_HINT
+        val now = System.currentTimeMillis()
+        val from = parseLocalDateTime(startLocalDateTime) ?: now
+        val to = parseLocalDateTime(endLocalDateTime) ?: (from + 7 * 86_400_000L)
+        if (to <= from) return "结束时间比开始还早，列不了"
+        val events = queryToolEvents(ctx, from, to, calendarId, "")
+        if (events.isEmpty()) {
+            return "这段时间没有日程（${fmtToolTime(from)} 到 ${fmtToolTime(to)}）"
+        }
+        val shown = events.take(50)
+        val more = if (events.size > 50) "\n（还有 ${events.size - 50} 条）" else ""
+        return "日程 ${shown.size} 条：\n" + shown.joinToString("\n") { fmtToolEvent(it) } + more
+    }
+
+    // ---------- calendar_open ----------
+
+    /** 在系统日历应用里打开一个日程的详情页（eventId 先查，查不到不开）。 */
+    fun openEventTool(ctx: Context, eventId: Long): String {
+        if (eventId <= 0) return "calendar_open 需要 calendar_list_events / calendar_search 返回的 eventId"
+        if (hasPermission(ctx, Manifest.permission.READ_CALENDAR)) {
+            val old = readEventRow(ctx, eventId)
+                ?: return "没找到 #$eventId 这个日程，先查一下再打开"
+            if (!openEventIntent(ctx, eventId)) return "手机上没有能打开日程详情的日历应用"
+            return "已打开日程「${old.title}」（${fmtToolTime(old.beginMs)}）"
+        }
+        if (!openEventIntent(ctx, eventId)) return "手机上没有能打开日程详情的日历应用"
+        return "已打开日历（没给日历读权限，没核对这个日程存不存在）"
+    }
+
+    private fun openEventIntent(ctx: Context, eventId: Long): Boolean {
+        return runCatching {
+            val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            ctx.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    // ---------- calendar_search ----------
+
+    /** 按关键词在标题/正文/地点里搜日程（默认往前 7 天、往后 90 天）。 */
+    fun searchEventsTool(
+        ctx: Context,
+        keyword: String,
+        startLocalDateTime: String,
+        endLocalDateTime: String,
+        calendarId: Long,
+    ): String {
+        if (!hasPermission(ctx, Manifest.permission.READ_CALENDAR)) return CAL_READ_HINT
+        if (keyword.isBlank()) return "calendar_search 需要 keyword"
+        val now = System.currentTimeMillis()
+        val from = parseLocalDateTime(startLocalDateTime) ?: (now - 7 * 86_400_000L)
+        val to = parseLocalDateTime(endLocalDateTime) ?: (now + 90 * 86_400_000L)
+        if (to <= from) return "结束时间比开始还早，搜不了"
+        val events = queryToolEvents(ctx, from, to, calendarId, keyword.trim())
+        if (events.isEmpty()) return "日程里没找到「${keyword.trim()}」"
+        val shown = events.take(50)
+        val more = if (events.size > 50) "\n（还有 ${events.size - 50} 条）" else ""
+        return "日程里找到 ${shown.size} 条「${keyword.trim()}」：\n" +
+            shown.joinToString("\n") { fmtToolEvent(it) } + more
+    }
+
+    // ---------- calendar_update ----------
+
+    /**
+     * 改日程：空文本字段保留旧值（目录原话）；起止时间空着不动；
+     * reminderMinutes=-2 保留提醒，-1 清掉提醒，>=0 换成新的。
+     */
+    fun updateEventTool(
+        ctx: Context,
+        eventId: Long,
+        title: String,
+        startLocalDateTime: String,
+        endLocalDateTime: String,
+        location: String,
+        description: String,
+        calendarId: Long,
+        reminderMinutes: Int,
+    ): String {
+        if (!hasPermission(ctx, Manifest.permission.WRITE_CALENDAR)) return CAL_WRITE_HINT
+        if (eventId <= 0) return "calendar_update 需要 calendar_list_events / calendar_search 返回的 eventId"
+        val old = readEventRow(ctx, eventId)
+            ?: return "没找到 #$eventId 这个日程，先查一下再改"
+        val newStart = parseLocalDateTime(startLocalDateTime) ?: old.beginMs
+        val newEnd = parseLocalDateTime(endLocalDateTime) ?: old.endMs
+        if (newEnd <= newStart) return "改完结束时间比开始还早，改不了"
+        val cv = ContentValues().apply {
+            if (title.isNotBlank()) put(CalendarContract.Events.TITLE, title.trim())
+            put(CalendarContract.Events.DTSTART, newStart)
+            put(CalendarContract.Events.DTEND, newEnd)
+            if (location.isNotBlank()) put(CalendarContract.Events.EVENT_LOCATION, location.trim())
+            if (description.isNotBlank()) put(CalendarContract.Events.DESCRIPTION, description.trim())
+            if (calendarId > 0) put(CalendarContract.Events.CALENDAR_ID, calendarId)
+        }
+        val n = runCatching {
+            ctx.contentResolver.update(
+                CalendarContract.Events.CONTENT_URI, cv,
+                "${CalendarContract.Events._ID}=?",
+                arrayOf(eventId.toString()),
+            )
+        }.getOrDefault(0)
+        if (n <= 0) return "「${old.title}」（#$eventId）没改成，可能是日历应用的问题"
+        when {
+            reminderMinutes == -1 -> runCatching {
+                ctx.contentResolver.delete(
+                    CalendarContract.Reminders.CONTENT_URI,
+                    "${CalendarContract.Reminders.EVENT_ID}=?",
+                    arrayOf(eventId.toString()),
+                )
+            }
+            reminderMinutes >= 0 -> {
+                runCatching {
+                    ctx.contentResolver.delete(
+                        CalendarContract.Reminders.CONTENT_URI,
+                        "${CalendarContract.Reminders.EVENT_ID}=?",
+                        arrayOf(eventId.toString()),
+                    )
+                }
+                addReminder(ctx, eventId, reminderMinutes)
+            }
+            // -2：保留提醒，什么都不做。
+        }
+        val newTitle = title.trim().ifEmpty { old.title }
+        return "已改日程「$newTitle」（#$eventId，${fmtToolTime(newStart)}-${SimpleDateFormat("HH:mm", Locale.US).format(Date(newEnd))}）"
     }
 
     // ------------------------------------------------------------------

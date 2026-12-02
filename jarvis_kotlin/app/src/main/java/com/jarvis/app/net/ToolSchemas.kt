@@ -696,6 +696,173 @@ object ToolSchemas {
                 "done" to prop("boolean", "true = done, false = back to active. Default true.", default = true),
             ),
         ),
+        // 第 113 批：FoneClaw 邮件工具（mail_* 六个，目录 1:1；只走 IMAP/SMTP，
+        // 不做 POP3）。账号存在本机，密码加密后存；accountId 留空用默认账号。
+        tool(
+            name = "mail_account_list",
+            method = "mail.account_list",
+            description = "List configured mail accounts. Leave query empty to list all accounts. When query is provided, matching priority is account id, email, alias, then fuzzy alias or email. If no account matches a Gmail address query, the result includes providerSetupGuide with the complete non-secret IMAP, SMTP, and username fields to carry unchanged into mail_account_save; ask the user only for the remaining app password.",
+            required = emptyList(),
+            props = mapOf(
+                "query" to prop("string", "Account id, email, or alias to match. Empty lists all accounts."),
+            ),
+        ),
+        tool(
+            name = "mail_account_save",
+            method = "mail.account_save",
+            description = "Test both the receiving server (IMAP) and SMTP, and save the mail account only when both succeed. Call this as soon as every required configuration field is available. Required: email and password (an app password for Gmail/QQ/163, not the login password). For Gmail addresses the server settings are preset (imap.gmail.com:993 SSL, smtp.gmail.com:587 STARTTLS); other providers need imapHost/imapPort/smtpHost/smtpPort. This operation requires user approval.",
+            required = listOf("email", "password"),
+            props = mapOf(
+                "email" to prop("string", "Mail address, also used as the account id and default username."),
+                "password" to prop("string", "App password for this mail account (Gmail/QQ/163 need an app-specific password, not the login password). Stored encrypted on the device."),
+                "alias" to prop("string", "Display name for this account. Omit for none."),
+                "imapHost" to prop("string", "IMAP server host. Omit for Gmail (preset imap.gmail.com)."),
+                "imapPort" to prop("integer", "IMAP server port. Default 993 for SSL. Omit for Gmail preset.", default = 993),
+                "imapSsl" to prop("boolean", "true = IMAP over SSL (port 993). Default true.", default = true),
+                "smtpHost" to prop("string", "SMTP server host. Omit for Gmail (preset smtp.gmail.com)."),
+                "smtpPort" to prop("integer", "SMTP server port. Default 587 for STARTTLS. Omit for Gmail preset.", default = 587),
+                "smtpSsl" to prop("boolean", "true = SMTP over SSL (port 465); false = STARTTLS (port 587). Default false.", default = false),
+                "username" to prop("string", "Login username. Omit to use the email address."),
+                "isDefault" to prop("boolean", "true = make this the default account. Default false (the first account becomes default automatically).", default = false),
+            ),
+        ),
+        tool(
+            name = "mail_list",
+            method = "mail.list",
+            description = "List, filter, or search message summaries (IMAP only). Query searches subject, sender, recipients, and body. Use folder ALL once when the user requests both received and sent mail or does not limit direction; use INBOX or SENT only for an explicit single direction. Each result includes a preview of up to 500 characters and a messageRef for mail_read / mail_delete / reply / forward; do not read every full message after a completed list query. Leave accountId empty to use the only account or the unique default account.",
+            required = emptyList(),
+            props = mapOf(
+                "accountId" to prop("string", "Account id or email. Empty uses the only/default account."),
+                "folder" to propEnum("Which folder: ALL, INBOX, or SENT. Default ALL.", listOf("ALL", "INBOX", "SENT")),
+                "query" to prop("string", "Keyword searched in subject, sender, recipients, and body."),
+                "sender" to prop("string", "Filter by sender address or name."),
+                "startLocalDateTime" to prop("string", "Only messages received at or after this time, yyyy-MM-dd HH:mm."),
+                "endLocalDateTime" to prop("string", "Only messages received at or before this time, yyyy-MM-dd HH:mm."),
+                "isRead" to prop("boolean", "true = read only, false = unread only. Omit for both."),
+                "limit" to prop("integer", "Max messages to return. Default 20.", default = 20),
+            ),
+        ),
+        tool(
+            name = "mail_read",
+            method = "mail.read",
+            description = "Read one message from a messageRef returned by mail_list and mark it read on the server. Use this only when the user explicitly needs the full body, attachment metadata, or exact details absent from the mail_list preview; do not use it for every message merely to produce a list or batch summary. After the tool succeeds, summarize the message for the user in the same response.",
+            required = listOf("messageRef"),
+            props = mapOf(
+                "accountId" to prop("string", "Account id or email. Empty uses the only/default account."),
+                "messageRef" to prop("string", "Message reference from an earlier mail_list result (accountId|folder|uid)."),
+            ),
+        ),
+        tool(
+            name = "mail_send",
+            method = "mail.send",
+            description = "Send a new email, reply, reply all, or forward — sent directly, no draft step. Requires approval. Pass replyToRef to reply (uses the original sender and Re: subject when to/subject are empty) or forwardRef to forward (Fwd: subject, original quoted below). Attachments are local file paths.",
+            required = listOf("to", "body"),
+            props = mapOf(
+                "accountId" to prop("string", "Account id or email. Empty uses the only/default account."),
+                "to" to prop("string", "Recipient addresses, comma-separated. For a reply, empty means the original sender."),
+                "cc" to prop("string", "Cc addresses, comma-separated."),
+                "bcc" to prop("string", "Bcc addresses, comma-separated."),
+                "subject" to prop("string", "Subject. Empty means Re:/Fwd: original subject for replies/forwards."),
+                "body" to prop("string", "Message body text."),
+                "replyToRef" to prop("string", "messageRef from mail_list to reply to."),
+                "forwardRef" to prop("string", "messageRef from mail_list to forward."),
+                "attachments" to prop("string", "Local file paths to attach, comma-separated. Files must exist on the device."),
+            ),
+        ),
+        tool(
+            name = "mail_delete",
+            method = "mail.delete",
+            description = "Move up to 20 exact messageRefs to trash, or permanently delete them only when the user explicitly requested permanent deletion. Never retry an uncertain result.",
+            required = listOf("messageRefs"),
+            props = mapOf(
+                "accountId" to prop("string", "Account id or email. Empty uses the only/default account."),
+                "messageRefs" to prop("string", "Comma-separated messageRefs from mail_list results (up to 20)."),
+                "permanent" to prop("boolean", "true = permanently delete; false = move to trash. Default false.", default = false),
+            ),
+        ),
+        // 第 113 批：FoneClaw 日历工具（calendar_* 七个，目录 1:1；系统
+        // CalendarContract）。时间都用 yyyy-MM-dd HH:mm[:ss]（本机时区），
+        // 不由模型算 epoch 毫秒；calendarId=0 = 全部日历（建日程时 = 主日历）。
+        tool(
+            name = "calendar_create_event",
+            method = "calendar.create",
+            description = "Create an Android calendar event. Both start and end are required. If no end time or duration can be determined from the request, ask for it; never invent a duration. Optional reminders default to 30 minutes. For an all-day event, set allDay=true and use local dates (start yyyy-MM-dd, end exclusive next-day yyyy-MM-dd). A user-provided place name is sufficient and should be passed directly as location. Use startLocalDateTime/endLocalDateTime in yyyy-MM-dd HH:mm[:ss] for user dates and relative dates; the tool will parse them in the device timezone. Do not create events from model-calculated epoch milliseconds. Use calendarId=0 unless the user explicitly selected a calendar id. After creation, use the tool result as the user-facing created time.",
+            required = listOf("title", "startLocalDateTime", "endLocalDateTime"),
+            props = mapOf(
+                "title" to prop("string", "Event title."),
+                "startLocalDateTime" to prop("string", "Start, yyyy-MM-dd HH:mm[:ss] (all-day: yyyy-MM-dd)."),
+                "endLocalDateTime" to prop("string", "End, yyyy-MM-dd HH:mm[:ss] (all-day: exclusive next-day yyyy-MM-dd)."),
+                "location" to prop("string", "Place name, passed directly as the location."),
+                "description" to prop("string", "Event notes."),
+                "calendarId" to prop("integer", "Target calendar id from calendar_list_calendars. 0 = primary calendar.", default = 0),
+                "allDay" to prop("boolean", "true = all-day event. Default false.", default = false),
+                "reminderMinutes" to prop("integer", "Reminder minutes before start. -1 = no reminder. Default 30.", default = 30),
+            ),
+        ),
+        tool(
+            name = "calendar_delete_event",
+            method = "calendar.delete",
+            description = "Delete one Android calendar event using an exact eventId from calendar_list_events or calendar_search_events. Identify the target by its returned title, time and location; ask the user to choose if ambiguous. Pass only eventId to this operation.",
+            required = listOf("eventId"),
+            props = mapOf(
+                "eventId" to prop("integer", "Event id, from an earlier calendar_list_events / calendar_search_events result."),
+            ),
+        ),
+        tool(
+            name = "calendar_list_calendars",
+            method = "calendar.list_calendars",
+            description = "List writable Android calendars. Use this to let the user choose a calendar; do not assume that calendarId=1 is the local or target calendar.",
+            required = emptyList(),
+            props = emptyMap<String, JSONObject>(),
+        ),
+        tool(
+            name = "calendar_list_events",
+            method = "calendar.list_events",
+            description = "List Android calendar events in a concrete time range. Use for requests like today's schedule, tomorrow's schedule, existing events, or this week's events. Use startLocalDateTime/endLocalDateTime in yyyy-MM-dd HH:mm[:ss]; the tool parses them in the device timezone. Do not guess calendarId; use calendarId=0 to search all calendars unless the user explicitly selected a calendar id.",
+            required = listOf("startLocalDateTime", "endLocalDateTime"),
+            props = mapOf(
+                "startLocalDateTime" to prop("string", "Range start, yyyy-MM-dd HH:mm[:ss]."),
+                "endLocalDateTime" to prop("string", "Range end, yyyy-MM-dd HH:mm[:ss]."),
+                "calendarId" to prop("integer", "Calendar id from calendar_list_calendars. 0 = all calendars.", default = 0),
+            ),
+        ),
+        tool(
+            name = "calendar_open_event",
+            method = "calendar.open",
+            description = "Open an Android calendar event detail page by event id. Search or list events first when the user describes an event in natural language. Do not guess event id.",
+            required = listOf("eventId"),
+            props = mapOf(
+                "eventId" to prop("integer", "Event id, from an earlier calendar_list_events / calendar_search_events result."),
+            ),
+        ),
+        tool(
+            name = "calendar_search_events",
+            method = "calendar.search",
+            description = "Search Android calendar events by keyword in a concrete time range. Use before opening, updating, or deleting an event when the user describes the event by title or content. Use startLocalDateTime/endLocalDateTime in yyyy-MM-dd HH:mm[:ss]; the tool parses them in the device timezone. Do not guess calendarId; use calendarId=0 to search all calendars unless the user explicitly selected a calendar id.",
+            required = listOf("keyword"),
+            props = mapOf(
+                "keyword" to prop("string", "Keyword searched in title, description, and location."),
+                "startLocalDateTime" to prop("string", "Range start, yyyy-MM-dd HH:mm[:ss]. Omit for the past 7 days."),
+                "endLocalDateTime" to prop("string", "Range end, yyyy-MM-dd HH:mm[:ss]. Omit for the next 90 days."),
+                "calendarId" to prop("integer", "Calendar id from calendar_list_calendars. 0 = all calendars.", default = 0),
+            ),
+        ),
+        tool(
+            name = "calendar_update_event",
+            method = "calendar.update",
+            description = "Update an Android calendar event by id. Search/list events first when the user describes the target in natural language, and pass known target details with the changed fields. Do not guess calendarId or event id; search all calendars with calendarId=0 unless the user explicitly selected a calendar id. Blank text fields are ignored. Use blank startLocalDateTime/endLocalDateTime to keep existing times. Use yyyy-MM-dd HH:mm[:ss] for changed times. Use reminderMinutes=-2 to keep reminders, -1 to remove reminders, and >=0 to replace reminders.",
+            required = listOf("eventId"),
+            props = mapOf(
+                "eventId" to prop("integer", "Event id, from an earlier calendar_list_events / calendar_search_events result."),
+                "title" to prop("string", "New title. Blank keeps the old one."),
+                "startLocalDateTime" to prop("string", "New start, yyyy-MM-dd HH:mm[:ss]. Blank keeps the old one."),
+                "endLocalDateTime" to prop("string", "New end, yyyy-MM-dd HH:mm[:ss]. Blank keeps the old one."),
+                "location" to prop("string", "New location. Blank keeps the old one."),
+                "description" to prop("string", "New notes. Blank keeps the old one."),
+                "calendarId" to prop("integer", "Move to this calendar id. 0 = keep the current calendar.", default = 0),
+                "reminderMinutes" to prop("integer", "-2 = keep reminders, -1 = remove reminders, >=0 = replace. Default -2.", default = -2),
+            ),
+        ),
     )
 
     /** Lookup: given a tool name, return the method string the dispatcher routes on. */

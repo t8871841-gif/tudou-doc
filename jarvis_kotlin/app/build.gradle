@@ -98,4 +98,9 @@ dependencies {
     // 国行魅族可用。树不够用时才跑 OCR，把图里的字捞回成可点坐标。
     implementation libs.mlkit.text.recognition
     implementation libs.mlkit.text.recognition.chinese
+    // 第 113 批：邮件工具（IMAP/SMTP）——com.sun.mail 的 Android 版 JavaMail
+    // （javax.mail 命名空间，见 command/MailCommands.kt）；activation 是
+    // 它的内容类型支持库。只走 IMAP/SMTP，不用 POP3。
+    implementation libs.android.mail
+    implementation libs.android.activation
 }

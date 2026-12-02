@@ -11,6 +11,10 @@ webkit = "1.9.0"
 shizuku = "13.1.5"
 mlkitTextRecognition = "16.0.1"
 liquidglass = "2.0.11"
+# 第 113 批：邮件工具（IMAP/SMTP）——com.sun.mail 的 Android 版 JavaMail
+# （javax.mail 命名空间，专为 Android 打包，无 java.awt 依赖）；activation
+# 是它的内容类型支持库。来源：Maven Central。
+androidMail = "1.6.7"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
@@ -26,6 +30,9 @@ shizuku-provider = { group = "dev.rikka.shizuku", name = "provider", version.ref
 # OCR 补字层（Mika 同款，Bundled 版离线模型，不依赖 Play Services，国行机可用）
 mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitTextRecognition" }
 mlkit-text-recognition-chinese = { module = "com.google.mlkit:text-recognition-chinese", version.ref = "mlkitTextRecognition" }
+# 第 113 批：邮件工具（IMAP/SMTP）——com.sun.mail 的 Android 版 JavaMail。
+android-mail = { group = "com.sun.mail", name = "android-mail", version.ref = "androidMail" }
+android-activation = { group = "com.sun.mail", name = "android-activation", version.ref = "androidMail" }
 # 真液态玻璃第 1 批：QWEA0/Liquid-Glass-Android v2.0.11（MIT，JitPack 坐标；
 # 仓库见 settings.gradle）。View 体系、minSdk 24，API 33+ 走 AGSL 透镜管线。
 liquidglass = { group = "com.github.QWEA0", name = "liquidglass", version.ref = "liquidglass" }

@@ -55,6 +55,9 @@ object ToolApproval {
         "device.health_check" to Risk.LOW,
         "device.memory" to Risk.LOW,
         "device.storage" to Risk.LOW,
+        // 第 113 批：邮件账号列表是 LOW（目录原话）；mail_list 在 Jarvis
+        // 里按 SENSITIVE_READ 分级（读私人邮件内容，不是无隐私的只读）。
+        "mail.account_list" to Risk.LOW,
         // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
         "screen.screenshot" to Risk.SENSITIVE_READ,
         "device.apps" to Risk.SENSITIVE_READ,
@@ -65,6 +68,12 @@ object ToolApproval {
         // 第 112 批：备忘录——查/搜是读本地用户数据，SENSITIVE_READ。
         "memo.list" to Risk.SENSITIVE_READ,
         "memo.search" to Risk.SENSITIVE_READ,
+        // 第 113 批：邮件列表/读信、日历列表/查日程是读隐私数据。
+        "mail.list" to Risk.SENSITIVE_READ,
+        "mail.read" to Risk.SENSITIVE_READ,
+        "calendar.list_calendars" to Risk.SENSITIVE_READ,
+        "calendar.list_events" to Risk.SENSITIVE_READ,
+        "calendar.search" to Risk.SENSITIVE_READ,
         // DEVICE_CONTROL：改本机状态——FoneClaw 目录里都是 Require approval。
         "screen.type" to Risk.DEVICE_CONTROL,
         "screen.global" to Risk.DEVICE_CONTROL,
@@ -77,14 +86,26 @@ object ToolApproval {
         "memo.create" to Risk.DEVICE_CONTROL,
         "memo.update" to Risk.DEVICE_CONTROL,
         "memo.mark_done" to Risk.DEVICE_CONTROL,
+        // 第 113 批：存邮箱账号、建/改日程、打开日程详情是改本机状态
+        // （写系统日历，不出本机；目录把建/改日程算 EXTERNAL_EFFECT，
+        // Jarvis 按“改本机状态”分到 DEVICE_CONTROL）。
+        "mail.account_save" to Risk.DEVICE_CONTROL,
+        "calendar.create" to Risk.DEVICE_CONTROL,
+        "calendar.update" to Risk.DEVICE_CONTROL,
+        "calendar.open" to Risk.DEVICE_CONTROL,
         // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
         "screen.submit_input" to Risk.EXTERNAL_EFFECT,
         "device.dial" to Risk.EXTERNAL_EFFECT,
         "device.sms.send" to Risk.EXTERNAL_EFFECT,
         "device.contacts.create" to Risk.EXTERNAL_EFFECT,
+        // 第 113 批：发邮件是对外生效。
+        "mail.send" to Risk.EXTERNAL_EFFECT,
         // DESTRUCTIVE：删数据——第 112 批之前 Jarvis 没有这类工具。
         // 第 112 批：备忘录删除（软删除也是删）是第一个 DESTRUCTIVE。
         "memo.delete" to Risk.DESTRUCTIVE,
+        // 第 113 批：删邮件、删日程。
+        "mail.delete" to Risk.DESTRUCTIVE,
+        "calendar.delete" to Risk.DESTRUCTIVE,
     )
 
     fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ

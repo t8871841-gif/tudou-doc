@@ -3431,6 +3431,13 @@ class MainActivity : Activity() {
         root.addView(btn("申请写通讯录权限（新建联系人要用）") {
             requestPermissions(arrayOf(android.Manifest.permission.WRITE_CONTACTS), 6204)
         })
+        // 第 113 批：日历工具（calendar_*）的运行时权限，读+写一次申请。
+        root.addView(btn("申请日历权限（查日程、记日程要用）") {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.READ_CALENDAR, android.Manifest.permission.WRITE_CALENDAR),
+                6206,
+            )
+        })
         root.addView(btn("启动常驻服务") { startKeepAlive(manual = true) })
         root.addView(orbRow)
         root.addView(orbAutoHideRow)
@@ -4935,6 +4942,20 @@ class MainActivity : Activity() {
             toast(
                 if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) "录音权限已给，再点一次开始录音"
                 else "没给录音权限，语音纪要录不了"
+            )
+        }
+        // 第 113 批：6206——日历（READ_CALENDAR + WRITE_CALENDAR）。按位回报，
+        // 与 6202 同款：只给读能查不能记，只给写能记不能查。
+        if (requestCode == 6206) {
+            val readOk = grantResults.getOrNull(0) == PackageManager.PERMISSION_GRANTED
+            val writeOk = grantResults.getOrNull(1) == PackageManager.PERMISSION_GRANTED
+            toast(
+                when {
+                    readOk && writeOk -> "日历权限已给，查日程、记日程能用了"
+                    readOk -> "读日历权限已给，查日程能用，记日程、改日程用不了"
+                    writeOk -> "写日历权限已给，记日程能用，查日程用不了"
+                    else -> "没给日历权限，查日程、记日程都用不了"
+                }
             )
         }
         if (showingSettings) refresh()

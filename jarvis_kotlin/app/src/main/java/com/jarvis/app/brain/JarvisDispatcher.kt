@@ -6,9 +6,11 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import com.jarvis.app.command.CalendarCommands
 import com.jarvis.app.command.CommunicationCommands
 import com.jarvis.app.command.DeviceCommands
 import com.jarvis.app.command.LocalCommands
+import com.jarvis.app.command.MailCommands
 import com.jarvis.app.command.MemoCommands
 import com.jarvis.app.device.DeviceActionsController
 import com.jarvis.app.net.ToolSchemas
@@ -31,9 +33,9 @@ import org.json.JSONObject
  *
  * Andee 那边这个口子是 2123 行的 CommandDispatcher（场景、保险库、会议、
  * 机器狗、集市、ChatHistory 折叠、Scheduler 待办全在里面）；Jarvis 不需要
- * 那套——大脑真正调得到的只有工具表里的 39 个手机操作
+ * 那套——大脑真正调得到的只有工具表里的 52 个手机操作
  * （ToolSchemas.all()，第 110 批从 29 个加到 33 个，第 112 批加备忘录
- * 六个到 39 个），把那 2123 行搬过来等于把半个 Andee 也搬过来，
+ * 六个到 39 个，第 113 批加邮件六个、日历七个到 52 个），把那 2123 行搬过来等于把半个 Andee 也搬过来，
  * 所以这里只留路由表。手本身（ScreenController / DeviceActionsController）
  * 是 Andee 原版，一行没改。
  *
@@ -403,6 +405,112 @@ class JarvisDispatcher(
                 ctx,
                 id = args.optLong("id", 0L),
                 done = args.optBoolean("done", true),
+            )
+            // 第 113 批：FoneClaw 邮件工具（mail_* 六个，目录 1:1；IMAP/SMTP）。
+            "mail.account_list" -> MailCommands.listAccounts(
+                ctx,
+                query = args.optString("query"),
+            )
+            "mail.account_save" -> MailCommands.saveAccount(
+                ctx,
+                email = args.optString("email"),
+                password = args.optString("password"),
+                alias = args.optString("alias"),
+                imapHost = args.optString("imapHost"),
+                imapPort = args.optInt("imapPort", 0),
+                imapSsl = args.optBoolean("imapSsl", true),
+                smtpHost = args.optString("smtpHost"),
+                smtpPort = args.optInt("smtpPort", 0),
+                smtpSsl = args.optBoolean("smtpSsl", false),
+                username = args.optString("username"),
+                isDefault = args.optBoolean("isDefault", false),
+            )
+            "mail.list" -> MailCommands.listMail(
+                ctx,
+                accountId = args.optString("accountId"),
+                folder = args.optString("folder", "ALL"),
+                query = args.optString("query"),
+                sender = args.optString("sender"),
+                startLocalDateTime = args.optString("startLocalDateTime"),
+                endLocalDateTime = args.optString("endLocalDateTime"),
+                isRead = if (args.has("isRead")) args.optBoolean("isRead") else null,
+                limit = args.optInt("limit", 20),
+            )
+            "mail.read" -> MailCommands.readMail(
+                ctx,
+                accountId = args.optString("accountId"),
+                messageRef = args.optString("messageRef"),
+            )
+            "mail.send" -> MailCommands.sendMail(
+                ctx,
+                accountId = args.optString("accountId"),
+                to = args.optString("to"),
+                cc = args.optString("cc"),
+                bcc = args.optString("bcc"),
+                subject = args.optString("subject"),
+                body = args.optString("body"),
+                replyToRef = args.optString("replyToRef"),
+                forwardRef = args.optString("forwardRef"),
+                // 附件：模型可能按 schema 传逗号分隔的字符串，也可能传 JSON 数组，
+                // 两种都接（MailCommands.parseAttachments 都认）。
+                attachments = args.optJSONArray("attachments")
+                    ?: args.optString("attachments").takeIf { it.isNotBlank() }?.let { raw ->
+                        org.json.JSONArray().apply {
+                            raw.split(",").forEach { p -> put(p.trim()) }
+                        }
+                    },
+            )
+            "mail.delete" -> MailCommands.deleteMail(
+                ctx,
+                accountId = args.optString("accountId"),
+                messageRefs = args.optString("messageRefs"),
+                permanent = args.optBoolean("permanent", false),
+            )
+            // 第 113 批：FoneClaw 日历工具（calendar_* 七个，目录 1:1；
+            // 系统 CalendarContract，执行器在 command/CalendarCommands.kt）。
+            "calendar.create" -> CalendarCommands.createEventTool(
+                ctx,
+                title = args.optString("title"),
+                startLocalDateTime = args.optString("startLocalDateTime"),
+                endLocalDateTime = args.optString("endLocalDateTime"),
+                location = args.optString("location"),
+                description = args.optString("description"),
+                calendarId = args.optLong("calendarId", 0L),
+                allDay = args.optBoolean("allDay", false),
+                reminderMinutes = args.optInt("reminderMinutes", 30),
+            )
+            "calendar.delete" -> CalendarCommands.deleteEventTool(
+                ctx,
+                eventId = args.optLong("eventId", 0L),
+            )
+            "calendar.list_calendars" -> CalendarCommands.listCalendarsTool(ctx)
+            "calendar.list_events" -> CalendarCommands.listEventsTool(
+                ctx,
+                startLocalDateTime = args.optString("startLocalDateTime"),
+                endLocalDateTime = args.optString("endLocalDateTime"),
+                calendarId = args.optLong("calendarId", 0L),
+            )
+            "calendar.open" -> CalendarCommands.openEventTool(
+                ctx,
+                eventId = args.optLong("eventId", 0L),
+            )
+            "calendar.search" -> CalendarCommands.searchEventsTool(
+                ctx,
+                keyword = args.optString("keyword"),
+                startLocalDateTime = args.optString("startLocalDateTime"),
+                endLocalDateTime = args.optString("endLocalDateTime"),
+                calendarId = args.optLong("calendarId", 0L),
+            )
+            "calendar.update" -> CalendarCommands.updateEventTool(
+                ctx,
+                eventId = args.optLong("eventId", 0L),
+                title = args.optString("title"),
+                startLocalDateTime = args.optString("startLocalDateTime"),
+                endLocalDateTime = args.optString("endLocalDateTime"),
+                location = args.optString("location"),
+                description = args.optString("description"),
+                calendarId = args.optLong("calendarId", 0L),
+                reminderMinutes = args.optInt("reminderMinutes", -2),
             )
             // Jarvis 里没有对应的执行器：如实报不支持，让模型换路线，不要假装做了。
             "device.steps" ->
