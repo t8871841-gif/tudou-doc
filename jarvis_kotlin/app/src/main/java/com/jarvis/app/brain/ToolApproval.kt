@@ -291,8 +291,192 @@ object ToolApproval {
         Risk.DESTRUCTIVE -> "删数据"
     }
 
-    /** 一条工具：(name, method, risk)，名单按 ToolSchemas 的表取，不另抄一份。 */
-    data class Entry(val name: String, val method: String, val risk: Risk)
+    /**
+     * 审批页显示用的中文名：key 是 method（审批页按 method 去重，一行
+     * 一个 method），value 是 2–6 个汉字的中文名，动词开头。英文名 name
+     * 只留在提示词摘要里给模型读，设置页里不出现。
+     * 新工具加进 ToolSchemas 后要在这里补一行；没补的 entries() 会用
+     * 英文名兜底，不留空行。
+     */
+    private val DISPLAY_NAME: Map<String, String> = mapOf(
+        // 屏幕操作
+        "screen.ui_tree" to "读屏幕元素",
+        "screen.tap_id" to "按编号点屏",
+        "screen.tap" to "按坐标点屏",
+        "screen.long_press_id" to "按节点长按",
+        "screen.long_press" to "按坐标长按",
+        "screen.swipe" to "滑动屏幕",
+        "screen.type" to "输入文字",
+        "screen.submit_input" to "提交输入",
+        "screen.wait" to "等屏幕加载",
+        "screen.look_region" to "放大看区域",
+        "screen.screenshot" to "截取屏幕",
+        "screen.global" to "执行系统操作",
+        "screen.run_segment" to "执行屏幕流程",
+        "screen.cross_app_read" to "开应用读屏",
+        "screen.scroll" to "滚动屏幕",
+        // 设备状态（只读）
+        "device.connectivity" to "查联网状态",
+        "device.apps" to "列已装应用",
+        "device.location" to "查当前位置",
+        "device.steps" to "读计步数",
+        "device.battery" to "查电量",
+        "device.facts" to "查硬件信息",
+        "device.sensors" to "读传感器",
+        "device.memory" to "查内存",
+        "device.storage" to "查存储空间",
+        "device.health_check" to "整机体检",
+        "device.time" to "查系统时间",
+        "device.permission_status" to "查本机权限",
+        // 设备动作
+        "device.launch" to "打开应用",
+        "device.volume" to "调媒体音量",
+        "device.brightness" to "读写屏幕亮度",
+        "device.open_url" to "打开链接",
+        "device.alarm" to "设系统闹钟",
+        "device.alarm.modify" to "改闹钟",
+        "device.contacts" to "查通讯录",
+        "device.contacts.create" to "新建联系人",
+        "device.dial" to "打电话",
+        "device.call_log" to "查通话记录",
+        "device.sms.list" to "查短信",
+        "device.sms.send" to "发短信",
+        // 备忘 / 记忆 / 语音备忘
+        "memo.create" to "新建备忘",
+        "memo.list" to "列备忘",
+        "memo.search" to "搜备忘",
+        "memo.update" to "改备忘",
+        "memo.delete" to "删备忘",
+        "memo.mark_done" to "备忘标完成",
+        "memory.add" to "记长期记忆",
+        "memory.batch" to "批量改记忆",
+        "memory.remove" to "删长期记忆",
+        "memory.replace" to "换长期记忆",
+        "voice_memo.read" to "读语音备忘",
+        "voice_memo.update" to "改语音备忘",
+        // 邮件 / 日历
+        "mail.account_list" to "列邮箱账号",
+        "mail.account_save" to "保存邮箱账号",
+        "mail.list" to "查邮件",
+        "mail.read" to "读邮件",
+        "mail.send" to "发邮件",
+        "mail.delete" to "删邮件",
+        "calendar.create" to "新建日程",
+        "calendar.delete" to "删日程",
+        "calendar.list_calendars" to "列日历",
+        "calendar.list_events" to "查日程",
+        "calendar.open" to "打开日程",
+        "calendar.search" to "搜日程",
+        "calendar.update" to "改日程",
+        // 蓝牙
+        "device.bluetooth.connected" to "查已连蓝牙",
+        "device.bluetooth.nearby" to "扫描附近蓝牙",
+        "device.bluetooth.pair" to "配对蓝牙设备",
+        "device.bluetooth.paired" to "列已配对蓝牙",
+        "device.bluetooth.state" to "查蓝牙状态",
+        "device.bluetooth.close" to "关闭蓝牙",
+        "device.bluetooth.open" to "打开蓝牙",
+        // 应用审计
+        "device.audit.activity" to "查应用活动",
+        "device.audit.permissions" to "查应用权限",
+        "device.audit.sensitive" to "查敏感状态",
+        "device.audit.hidden" to "查隐藏应用",
+        // 勿扰 / 手电筒
+        "device.dnd.policy_settings" to "开勿扰授权页",
+        "device.dnd.set" to "设勿扰模式",
+        "device.dnd.status" to "查勿扰状态",
+        "device.flashlight.set" to "开关手电筒",
+        "device.flashlight.status" to "查手电筒状态",
+        "device.flashlight.toggle" to "切换手电筒",
+        // 系统设置（打开设置页）
+        "device.settings.open_battery_optimization" to "开电池优化页",
+        "device.settings.open_battery_saver" to "打开省电设置",
+        "device.settings.open_date_time" to "开日期时间页",
+        "device.settings.open_hotspot" to "打开热点设置",
+        "device.settings.open_location" to "打开定位设置",
+        "device.settings.set_auto_rotate" to "设自动旋转",
+        "device.settings.set_brightness" to "设系统亮度",
+        "device.settings.set_eye_comfort" to "打开护眼设置",
+        "device.settings.set_font_scale" to "设系统字号",
+        "device.settings.set_haptic" to "设触感反馈",
+        "device.settings.set_screen_timeout" to "设熄屏时间",
+        "device.settings.set_touch_sounds" to "设触摸音效",
+        "device.settings.set_user_rotation" to "锁定屏幕方向",
+        "device.settings.status" to "查系统设置",
+        // 音量
+        "device.volume.adjust" to "调音量一档",
+        "device.volume.set_all_muted" to "静音全部音量",
+        "device.volume.set_ringer" to "设铃声模式",
+        "device.volume.set_stream" to "设某路音量",
+        "device.volume.set_stream_muted" to "静音某路音量",
+        "device.volume.status" to "查音量状态",
+        // 无线网
+        "device.wifi.configured" to "列已存无线网",
+        "device.wifi.connect" to "连无线网",
+        "device.wifi.disconnect" to "断开无线网",
+        "device.wifi.forget" to "忘掉无线网",
+        "device.wifi.scan" to "扫描无线网",
+        "device.wifi.set_enabled" to "开关无线网",
+        "device.wifi.status" to "查无线网状态",
+        // 相机 / 商店 / 地图 / 网页
+        "camera.take_photo" to "拍照",
+        "camera.open_photo" to "看相册照片",
+        "camera.open_screenshot" to "看相册截图",
+        "app.play_store_check" to "查商店上架",
+        "app.play_store_install" to "去商店装应用",
+        "device.map_apps" to "查已装地图",
+        "map.nearby_search" to "搜附近地点",
+        "map.navigate" to "打开导航",
+        "web.search" to "上网搜索",
+        "web.fetch" to "抓网页正文",
+        "web.shopping_compare" to "给商品比价",
+        // 任务 / 工作流 / 快捷方式
+        "task.create" to "新建执行计划",
+        "task.list" to "列执行计划",
+        "task.update" to "改计划状态",
+        "workflow.save" to "保存工作流",
+        "workflow.list" to "列工作流",
+        "workflow.delete" to "删工作流",
+        "shortcut.save_agent_prompt" to "存对话快捷",
+        "shortcut.save_direct_tool" to "存工具快捷",
+        // 行程计划
+        "travel_plan.create" to "新建旅行计划",
+        "travel_plan.read" to "读旅行计划",
+        "travel_plan.update" to "改旅行计划",
+        "travel_plan.append_days" to "旅行加天数",
+        // 技能
+        "skill.add" to "加技能",
+        "skill.enable" to "启用技能",
+        "skill.disable" to "停用技能",
+        "skill.remove" to "删除技能",
+        "skill.update" to "更新技能",
+        "skill.rollback" to "回滚技能",
+        "skill.list" to "列技能",
+        "skill.load" to "读技能全文",
+        "skill.save_draft" to "存技能草稿",
+        "skill.preview_import" to "预览技能导入",
+        "skill.proposals_accept" to "接受技能提案",
+        "skill.proposals_reject" to "拒绝技能提案",
+        "skill.proposals_list" to "列技能提案",
+        // 插件
+        "plugin.search" to "搜插件",
+        "plugin.request_install" to "申请装插件",
+        // 系统信息
+        "sysinfo.query" to "查系统信息",
+        "sysinfo.thread" to "读信息会话",
+        "sysinfo.mark_reviewed" to "标信息已读",
+        "sysinfo.delete" to "删信息缓存",
+        // 定时任务
+        "scheduled_task.create" to "新建定时任务",
+        "scheduled_task.update" to "改定时任务",
+        "scheduled_task.delete" to "删定时任务",
+        "scheduled_task.list" to "列定时任务",
+        "scheduled_task.run_now" to "马上跑任务",
+        "scheduled_task.set_enabled" to "开关定时任务",
+    )
+
+    /** 一条工具：(name, method, risk, displayName)，名单按 ToolSchemas 的表取，不另抄一份；displayName 是审批页显示的中文名（见 DISPLAY_NAME）。 */
+    data class Entry(val name: String, val method: String, val risk: Risk, val displayName: String)
 
     /**
      * 全部工具，按风险分组（LOW → SENSITIVE_READ → DEVICE_CONTROL →
@@ -310,7 +494,8 @@ object ToolApproval {
             val t = all.optJSONObject(i) ?: continue
             val method = t.optString("method")
             if (method.isEmpty() || !seen.add(method)) continue
-            list.add(Entry(t.optString("name"), method, riskOf(method)))
+            val toolName = t.optString("name")
+            list.add(Entry(toolName, method, riskOf(method), DISPLAY_NAME[method] ?: toolName))
         }
         val order = Risk.values().toList()
         return list.sortedBy { order.indexOf(it.risk) }

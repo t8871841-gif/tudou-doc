@@ -3373,7 +3373,7 @@ class MainActivity : Activity() {
                 attachPressScale(this)
             }
             row.addView(TextView(this).apply {
-                text = entry.name; textSize = 16f; setTextColor(HudPalette.ICE)
+                text = entry.displayName; textSize = 16f; setTextColor(HudPalette.ICE)
                 layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
             })
             row.addView(modeView)
