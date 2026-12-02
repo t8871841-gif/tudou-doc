@@ -52,6 +52,14 @@ android {
     buildFeatures {
         buildConfig = true
     }
+    // 第 113 批的两个邮件库（android-mail 与 android-activation）都自带
+    // META-INF/NOTICE.md，打包合并时重名报错（jk-v144 失败原因）：排除它，
+    // 两个文件内容相同，丢一个不影响。
+    packaging {
+        resources {
+            excludes += "META-INF/NOTICE.md"
+        }
+    }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
