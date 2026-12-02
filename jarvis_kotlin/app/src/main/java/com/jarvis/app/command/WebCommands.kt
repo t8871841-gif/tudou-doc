@@ -45,6 +45,13 @@ object WebCommands {
         return formatResults(q, results)
     }
 
+    /** 第 119 批：给定时任务执行器用的结构化搜索（标题/网址/摘要列表，空搜索词返回空列表）。 */
+    fun searchStructured(query: String): List<WebResult> {
+        val q = query.trim()
+        if (q.isEmpty()) return emptyList()
+        return searchBing(q) ?: searchDuckDuckGo(q) ?: emptyList()
+    }
+
     /** 按网址抓一个网页，返回可读正文（最多 maxChars 字）。 */
     fun fetchPage(url: String, maxChars: Int): String {
         val u = url.trim()

@@ -218,6 +218,9 @@ class MainActivity : Activity() {
     private lateinit var voiceNoteResultView: TextView
     private lateinit var voiceNoteMemoList: LinearLayout
     private var voiceNoteRecordButton: Button? = null
+    // 第 119 批：定时任务页的任务列表容器——页是启动时建一次的，行在
+    // refreshScheduledTaskRows() 里打开页时（与每次点按后）重建。
+    private lateinit var scheduledTaskRowsContainer: LinearLayout
     private val voiceNoteTimerRunnable = object : Runnable {
         override fun run() {
             if (!::voiceNoteStatusView.isInitialized) return
@@ -3291,6 +3294,7 @@ class MainActivity : Activity() {
             Triple("🤖", "本地模型", { v -> buildLocalLlmSection(v) }),
             Triple("📢", "主动播报", { v -> buildAnnounceSection(v) }),
             Triple("⏰", "晨报与出发提醒", { v -> buildBriefSection(v) }),
+            Triple("🗓️", "定时任务", { v -> buildScheduledTaskSection(v) }),
             Triple("📋", "操作审计", { v -> buildAuditSection(v) }),
             Triple("🛡️", "工具审批", { v -> buildToolApprovalSection(v) }),
             Triple("🎙️", "语音纪要", { v -> buildVoiceNoteSection(v) }),
@@ -3326,6 +3330,7 @@ class MainActivity : Activity() {
         if (title == "Shizuku 配对") refreshShizukuStatus()
         if (title == "工具审批") refreshToolApprovalRows()
         if (title == "语音纪要") refreshVoiceNoteRows()
+        if (title == "定时任务") refreshScheduledTaskRows()
     }
 
     private fun closeSettingsPage() {
@@ -3410,6 +3415,104 @@ class MainActivity : Activity() {
             }
         }
         toolApprovalSummaryView.text = "自动放行 $auto 个 · 每次确认 $ask 个 · 拒绝 $deny 个"
+    }
+
+    /** 第 119 批：定时任务设置页（FoneClaw Automations 侧栏页）。
+     * 点一行开关启用/停用，✕ 删除；新建与手动跑走 scheduled_task_* 工具。
+     * 页是启动时建一次的，行由 refreshScheduledTaskRows() 在打开页时
+     * （与每次点按后）重建，与工具审批页同款。 */
+    private fun buildScheduledTaskSection(root: LinearLayout) {
+        root.addView(TextView(this).apply {
+            text = "定时任务"; textSize = 18f; setTextColor(Color.WHITE); setPadding(0, dp(24), 0, dp(8))
+        })
+        root.addView(TextView(this).apply {
+            text = "到点自动跑：只读本地数据 + 只读网上查资料 + 模型摘要，结果发通知；不点屏幕、不发消息。Android 可能晚几分钟，关机错过的不补跑。点一行开关，✕ 删除。"; textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
+        })
+        scheduledTaskRowsContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        root.addView(scheduledTaskRowsContainer)
+        refreshScheduledTaskRows()
+    }
+
+    /** 重建定时任务页的每一行。页未建好时（启动中）直接返回。 */
+    private fun refreshScheduledTaskRows() {
+        if (!::scheduledTaskRowsContainer.isInitialized) return
+        scheduledTaskRowsContainer.removeAllViews()
+        val tasks = ScheduledTaskScheduler.listTasks(this)
+        if (tasks.isEmpty()) {
+            scheduledTaskRowsContainer.addView(TextView(this).apply {
+                text = "还没有定时任务：跟 Jarvis 说“每天 7:30 给我一份早报”就能建。"; textSize = 14f; setTextColor(HudPalette.ICE); setPadding(0, dp(16), 0, 0)
+            })
+            return
+        }
+        for (task in tasks) {
+            val stateView = TextView(this).apply {
+                text = if (task.enabled) "已启用" else "已停用"; textSize = 14f; setTextColor(HudPalette.ICE)
+                setPadding(dp(8), 0, dp(8), 0)
+            }
+            val delView = TextView(this).apply {
+                text = "✕"; textSize = 16f; setTextColor(0xFFFF8888.toInt()); setPadding(dp(8), 0, 0, 0)
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = null
+                attachPressScale(this)
+            }
+            val texts = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            texts.addView(TextView(this).apply {
+                text = task.title; textSize = 16f; setTextColor(HudPalette.ICE)
+            })
+            val time = "%02d:%02d".format(task.hour, task.minute)
+            val next = when {
+                !task.enabled -> "没有下次（已停用）"
+                task.nextRunAt > 0 -> "下次 " + ScheduledTaskScheduler.fmtTime(task.nextRunAt)
+                else -> "没有下次"
+            }
+            texts.addView(TextView(this).apply {
+                text = "$time · " + ScheduledTaskScheduler.repeatLabel(task.repeat, task.daysOfWeek) +
+                    " · " + ScheduledTaskScheduler.execLabel(task.executionType) + " · $next"
+                textSize = 12f; setTextColor(0xB3FFFFFF.toInt())
+            })
+            row.addView(texts)
+            row.addView(stateView)
+            row.addView(delView)
+            row.setOnClickListener {
+                val fresh = ScheduledTaskScheduler.loadTask(this, task.id) ?: run {
+                    refreshScheduledTaskRows()
+                    return@setOnClickListener
+                }
+                val updated = fresh.copy(
+                    enabled = !fresh.enabled,
+                    revision = fresh.revision + 1,
+                    updatedAt = System.currentTimeMillis(),
+                )
+                ScheduledTaskScheduler.saveTask(this, updated)
+                if (updated.enabled) {
+                    ScheduledTaskScheduler.schedule(this, updated)
+                    toast("「${task.title}」已启用")
+                } else {
+                    ScheduledTaskScheduler.cancel(this, fresh)
+                    toast("「${task.title}」已停用，未来触发已取消")
+                }
+                refreshScheduledTaskRows()
+            }
+            delView.setOnClickListener {
+                val fresh = ScheduledTaskScheduler.loadTask(this, task.id)
+                if (fresh != null) ScheduledTaskScheduler.cancel(this, fresh)
+                ScheduledTaskScheduler.deleteTaskFile(this, task.id)
+                toast("已删除「${task.title}」")
+                refreshScheduledTaskRows()
+            }
+            scheduledTaskRowsContainer.addView(glassWrapRow(row, 14f).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                }
+            })
+        }
     }
 
     /** 第 112 批：语音纪要页（FoneClaw 语音纪要插件 + memo_* 工具的录音入口）。

@@ -88,6 +88,8 @@ object ToolApproval {
         // 说过或让记的事实，不编造）。
         "memory.add" to Risk.LOW,
         "memory.replace" to Risk.LOW,
+        // 第 119 批：列定时任务是只读（目录原话 LOW）。
+        "scheduled_task.list" to Risk.LOW,
         // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
         // 第 117 批：系统信息查询与读会话（目录原话）。
         "sysinfo.query" to Risk.SENSITIVE_READ,
@@ -205,6 +207,9 @@ object ToolApproval {
         "travel_plan.update" to Risk.DEVICE_CONTROL,
         "travel_plan.append_days" to Risk.DEVICE_CONTROL,
         "voice_memo.update" to Risk.DEVICE_CONTROL,
+        // 第 119 批：手动跑一次、开关定时任务是改本机状态（目录原话 DEVICE_CONTROL）。
+        "scheduled_task.run_now" to Risk.DEVICE_CONTROL,
+        "scheduled_task.set_enabled" to Risk.DEVICE_CONTROL,
         // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
         "screen.submit_input" to Risk.EXTERNAL_EFFECT,
         "device.dial" to Risk.EXTERNAL_EFFECT,
@@ -217,6 +222,10 @@ object ToolApproval {
         "map.navigate" to Risk.EXTERNAL_EFFECT,
         // 第 116 批：插件安装提案是对外生效（目录原话；只立提案，不真装）。
         "plugin.request_install" to Risk.EXTERNAL_EFFECT,
+        // 第 119 批：建/改定时任务是对外生效（目录原话 EXTERNAL_EFFECT；
+        // 任务到点会自动跑，所以创建本身要先确认）。
+        "scheduled_task.create" to Risk.EXTERNAL_EFFECT,
+        "scheduled_task.update" to Risk.EXTERNAL_EFFECT,
         // DESTRUCTIVE：删数据——第 112 批之前 Jarvis 没有这类工具。
         // 第 112 批：备忘录删除（软删除也是删）是第一个 DESTRUCTIVE。
         "memo.delete" to Risk.DESTRUCTIVE,
@@ -235,6 +244,8 @@ object ToolApproval {
         // 含删/换，一律按最严重的算）。
         "memory.batch" to Risk.DESTRUCTIVE,
         "memory.remove" to Risk.DESTRUCTIVE,
+        // 第 119 批：删定时任务（目录原话 DESTRUCTIVE；触发器一起取消）。
+        "scheduled_task.delete" to Risk.DESTRUCTIVE,
     )
 
     fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ

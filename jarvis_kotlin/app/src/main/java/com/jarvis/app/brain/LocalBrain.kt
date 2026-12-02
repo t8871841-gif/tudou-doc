@@ -1117,6 +1117,12 @@ class LocalBrain(
         "sysinfo.thread" -> "读系统信息会话"
         "sysinfo.mark_reviewed" -> "标系统信息已读"
         "sysinfo.delete" -> "删系统信息缓存"
+        "scheduled_task.create" -> "建定时任务"
+        "scheduled_task.update" -> "改定时任务"
+        "scheduled_task.delete" -> "删定时任务"
+        "scheduled_task.list" -> "列定时任务"
+        "scheduled_task.run_now" -> "手动跑定时任务"
+        "scheduled_task.set_enabled" -> "开关定时任务"
         // 第 118 批：记忆、行程计划、语音备忘、滚动、跑一段界面操作。
         "screen.scroll" -> "滚动"
         "screen.run_segment" -> "跑界面步骤"

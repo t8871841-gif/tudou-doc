@@ -100,6 +100,8 @@
             </intent-filter>
         </service>
         <receiver android:name=".ReminderReceiver" android:exported="false"/>
+        <!-- 第 119 批：定时任务的闹钟接收器（只收本应用的 PendingIntent，不导出）。 -->
+        <receiver android:name=".ScheduledTaskReceiver" android:exported="false"/>
         <!-- config/ 定时路：AlarmReceiver（闹钟分发 + 开机后重排提醒），BOOT_COMPLETED 是系统广播所以 exported=true。 -->
         <receiver android:name=".config.AlarmReceiver" android:exported="true">
             <intent-filter>

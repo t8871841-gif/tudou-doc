@@ -17,6 +17,7 @@ import com.jarvis.app.command.MailCommands
 import com.jarvis.app.command.MemoCommands
 import com.jarvis.app.command.MemoryCommands
 import com.jarvis.app.command.PluginCommands
+import com.jarvis.app.command.ScheduledTaskCommands
 import com.jarvis.app.command.ScreenSegmentCommands
 import com.jarvis.app.command.SkillCommands
 import com.jarvis.app.command.SysinfoCommands
@@ -992,6 +993,38 @@ class JarvisDispatcher(
                 keyword = args.optString("keyword"),
                 beforeLocalDateTime = args.optString("beforeLocalDateTime"),
                 deleteAll = args.optBoolean("deleteAll", false),
+            )
+            // 第 119 批：FoneClaw 定时任务（本地自动化引擎）。
+            "scheduled_task.create" -> ScheduledTaskCommands.createTask(
+                ctx,
+                title = args.optString("title"),
+                prompt = args.optString("prompt"),
+                hour = args.optInt("hour", -1),
+                minute = args.optInt("minute", -1),
+                repeat = args.optString("repeat", "daily"),
+                daysOfWeekRaw = args.optString("daysOfWeek"),
+                executionType = args.optString("executionType", "news_brief"),
+                researchMode = args.optString("researchMode"),
+            )
+            "scheduled_task.update" -> ScheduledTaskCommands.updateTask(
+                ctx,
+                id = args.optString("id"),
+                prompt = args.optString("prompt"),
+                researchMode = args.optString("researchMode"),
+            )
+            "scheduled_task.delete" -> ScheduledTaskCommands.deleteTask(
+                ctx,
+                id = args.optString("id"),
+            )
+            "scheduled_task.list" -> ScheduledTaskCommands.listTasks(ctx)
+            "scheduled_task.run_now" -> ScheduledTaskCommands.runNow(
+                ctx,
+                id = args.optString("id"),
+            )
+            "scheduled_task.set_enabled" -> ScheduledTaskCommands.setEnabled(
+                ctx,
+                id = args.optString("id"),
+                enabled = args.optBoolean("enabled", true),
             )
             // Jarvis 里没有对应的执行器：如实报不支持，让模型换路线，不要假装做了。
             "device.steps" ->

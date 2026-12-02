@@ -237,5 +237,7 @@ class ReminderReceiver : BroadcastReceiver() {
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         ReminderScheduler.restoreAll(ctx)
+        // 第 119 批：开机后把定时任务也重新布防（错过的时间点不补跑）。
+        ScheduledTaskScheduler.restoreAll(ctx)
     }
 }

@@ -1907,6 +1907,73 @@ object ToolSchemas {
                 "deleteAll" to prop("boolean", "true = 删全表（不要任何过滤）。默认 false。"),
             ),
         ),
+        // 第 119 批：FoneClaw 定时任务（scheduled_task_* 六个，目录 1:1）。
+        // 无人值守执行只做只读的事：读本地数据（晨报组稿 + 系统信息缓存）、
+        // 只读网上查资料、模型出摘要，结果发系统通知；不碰屏幕、不发消息、
+        // 不改本机状态（执行器不走大脑/分发器，ASK 工具不在执行路径上）。
+        // once 是创建后下一次到点，不是任意未来日期；Android 可能晚几分钟。
+        tool(
+            name = "scheduled_task_create",
+            method = "scheduled_task.create",
+            description = "建一个本地定时任务：到点自动跑，结果发系统通知。executionType 是 news_brief（新闻简报：本地晨报 + 网上查新闻 + 摘要）或 prompt（通用指令：按指令查资料 + 摘要回答）。repeat 是 once（创建后下一次到点跑一次）、daily、weekdays（周一至周五）或 weekly（要给 daysOfWeek）。researchMode 只对 news_brief 有效：quick_summary 最多一次搜索、不抓网页，standard 允许一次搜索 + 最多抓两个网页；换指令不带 researchMode 会清掉旧的预设。无人值守时只做只读查资料，不点屏幕、不发消息；prompt 里嵌的日期改不了排期。",
+            required = listOf("title", "hour", "minute"),
+            props = mapOf(
+                "title" to prop("string", "任务名，如“每天早报”。"),
+                "prompt" to prop("string", "到点要执行的指令；news_brief 不写默认查今日新闻，prompt 任务必须写。"),
+                "hour" to prop("integer", "到点的小时，0–23，本机时区。"),
+                "minute" to prop("integer", "到点的分钟，0–59，本机时区。"),
+                "repeat" to propEnum("重复规则：once / daily / weekdays / weekly。默认 daily。", listOf("once", "daily", "weekdays", "weekly")),
+                "daysOfWeek" to prop("array", "weekly 时星期几跑，JSON 数组，如 [2,3,4,5,6]（1=周日，7=周六）。"),
+                "executionType" to propEnum("执行类型：news_brief 新闻简报 / prompt 通用指令。默认 news_brief。", listOf("news_brief", "prompt")),
+                "researchMode" to propEnum("只对 news_brief 有效：quick_summary / standard。默认 standard。", listOf("quick_summary", "standard")),
+            ),
+        ),
+        tool(
+            name = "scheduled_task_update",
+            method = "scheduled_task.update",
+            description = "改一个已存定时任务的指令和/或 researchMode。标题、排期与开关原样保留；换指令不带 researchMode 会清掉旧的预设研究模式。只改 mode 时 prompt 不传。researchMode 只对 news_brief 任务有效。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "任务 id，scheduled_task_list 里看。"),
+                "prompt" to prop("string", "新的指令。"),
+                "researchMode" to propEnum("新的研究模式：quick_summary / standard。", listOf("quick_summary", "standard")),
+            ),
+        ),
+        tool(
+            name = "scheduled_task_delete",
+            method = "scheduled_task.delete",
+            description = "永久删一个本地定时任务，并取消它的触发器。以前的运行历史还留着。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "任务 id，scheduled_task_list 里看。"),
+            ),
+        ),
+        tool(
+            name = "scheduled_task_list",
+            method = "scheduled_task.list",
+            description = "列本地定时任务：每个任务的 id、标题、到点时间、重复规则、开关状态、执行类型、研究模式、下次时间与上次运行结果。只读。",
+            required = emptyList(),
+            props = mapOf(),
+        ),
+        tool(
+            name = "scheduled_task_run_now",
+            method = "scheduled_task.run_now",
+            description = "马上手动跑一次已存的定时任务：只确认入队（约 2 秒后开始），不是跑完了；跑完会发通知。同一任务已有轮次在跑/在排队时，这次请求会被合并，不重跑。手动跑跟定时跑走同一条执行路径（只读查资料 + 摘要）。",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "任务 id，scheduled_task_list 里看。"),
+            ),
+        ),
+        tool(
+            name = "scheduled_task_set_enabled",
+            method = "scheduled_task.set_enabled",
+            description = "启用或停用一个本地定时任务。停用只取消未来触发，任务本身与运行历史都留着；启用会重新布防到下一次到点。",
+            required = listOf("id", "enabled"),
+            props = mapOf(
+                "id" to prop("string", "任务 id，scheduled_task_list 里看。"),
+                "enabled" to prop("boolean", "true = 启用，false = 停用。"),
+            ),
+        ),
     )
 
     /** Lookup: given a tool name, return the method string the dispatcher routes on. */
