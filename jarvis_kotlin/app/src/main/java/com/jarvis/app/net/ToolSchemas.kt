@@ -278,6 +278,9 @@ object ToolSchemas {
             required = listOf("text"),
             props = mapOf(
                 "text" to prop("string", "The text to enter."),
+                // Andee 名字传进来的 id（资源 id）：路由同时认 id 与 nodeId，
+                // schema 里原来只声明了 nodeId，id 一直漏着——第 118 批补上。
+                "id" to prop("string", "Resource id of the input field (Andee-style). Omit to type into the focused field; FoneClaw callers pass nodeId instead."),
             ),
         ),
         tool(
@@ -437,6 +440,17 @@ object ToolSchemas {
                 "action" to propEnum("Which system action to trigger.", listOf("back", "home", "recents", "notifications", "quick_settings")),
             ),
         ),
+        // 第 118 批：FoneClaw 名字 system_panel_open，与 system_action 同一个
+        // 工具（screen.global）：只开通知栏或快捷设置两块面板，别的不开。
+        tool(
+            name = "system_panel_open",
+            method = "screen.global",
+            description = "FoneClaw 名字：打开一块系统面板（与 system_action 同一个工具）。panel=notifications 拉下通知栏，quick_settings 打开快捷设置开关。别的系统动作（返回/主页/最近任务）用 system_action。",
+            required = listOf("panel"),
+            props = mapOf(
+                "panel" to propEnum("要打开的面板。", listOf("notifications", "quick_settings")),
+            ),
+        ),
         tool(
             name = "device_network_status",
             method = "device.connectivity",
@@ -525,6 +539,19 @@ object ToolSchemas {
                 "message" to prop("string", "Alarm label."),
             ),
         ),
+        // 第 118 批：FoneClaw 名字 alarm_set_alarm，与 set_alarm 同一个工具
+        // （device.alarm）：把闹钟交给系统时钟应用设，不在 Jarvis 里响铃。
+        tool(
+            name = "alarm_set_alarm",
+            method = "device.alarm",
+            description = "FoneClaw 名字：设一个系统闹钟（与 set_alarm 同一个工具）。交给系统时钟应用设，小时/分钟是 24 小时制本地时间。",
+            required = listOf("hour", "minute"),
+            props = mapOf(
+                "hour" to prop("integer", "0-23."),
+                "minute" to prop("integer", "0-59."),
+                "message" to prop("string", "Alarm label."),
+            ),
+        ),
         tool(
             name = "device_facts",
             method = "device.facts",
@@ -590,6 +617,19 @@ object ToolSchemas {
             name = "send_sms",
             method = "device.sms.send",
             description = "Send an SMS directly (SmsManager, no draft, no extra tap). SENSITIVE: only when the user explicitly asked to send THIS text to THIS number. Say what you're about to send before sending if there is any doubt. Needs SMS permission.",
+            required = listOf("number", "body"),
+            props = mapOf(
+                "number" to prop("string", "Recipient phone number."),
+                "body" to prop("string", "Message text."),
+            ),
+        ),
+        // 第 118 批：FoneClaw 名字 send_to_sms_message，与 send_sms 同一个工具
+        // （device.sms.send）。Jarvis 是直接发（SmsManager），不走草稿、不用
+        // 再点发送——这是用户 2026-12-02 定下的行为，跟目录的草稿+点发送不一样。
+        tool(
+            name = "send_to_sms_message",
+            method = "device.sms.send",
+            description = "FoneClaw 名字：直接发一条短信（与 send_sms 同一个工具）。SmsManager 直接发，不开草稿、不等点发送。只在用户明确要求发这条内容给这个号码时用；有疑问先把要发的内容说出来。需要短信权限。",
             required = listOf("number", "body"),
             props = mapOf(
                 "number" to prop("string", "Recipient phone number."),
@@ -694,6 +734,84 @@ object ToolSchemas {
             props = mapOf(
                 "id" to prop("integer", "Memo id, from an earlier memo_list / memo_search result."),
                 "done" to prop("boolean", "true = done, false = back to active. Default true.", default = true),
+            ),
+        ),
+        // 第 118 批：FoneClaw 长期记忆工具（memory_* 四个，目录 1:1）。记的是
+        // 大脑自己的长期记忆（jarvis_memories 表），不是备忘录：存进去的条目
+        // 下次对话大脑会按相关性读回来。只记用户明确说过、或明确让记的事实，
+        // 不要编造；删、改只按 [#id] 来，不要猜 id。
+        tool(
+            name = "memory_add",
+            method = "memory.add",
+            description = "Save one long-term memory about the user (a fact, preference, or profile detail) into the assistant's own memory store. The brain reads matching memories back in later conversations by relevance. Only store facts the user stated or explicitly asked to remember — never invent a memory. kind=relationship_context is for facts about a person (give contactQuery + relationshipRole); anything else is a plain memory.",
+            required = listOf("content"),
+            props = mapOf(
+                "content" to prop("string", "The memory itself, one fact in one sentence."),
+                "kind" to propEnum("What kind of memory. general = plain fact; fact = data; preference = a habit or liking; profile = who the user is; relationship_context = a fact about a person. Default general.", listOf("general", "fact", "preference", "profile", "relationship_context")),
+                "contactQuery" to prop("string", "kind=relationship_context 时必填：联系人是谁（名字或号码）。"),
+                "relationshipRole" to prop("string", "kind=relationship_context 时可填：这个人跟用户的关系，如 老婆、女儿、同事。"),
+                "expiresAt" to prop("string", "Optional expiry: yyyy-MM-dd (e.g. 2027-06-01) or epoch milliseconds. Omit for permanent."),
+            ),
+        ),
+        tool(
+            name = "memory_batch",
+            method = "memory.batch",
+            description = "Apply several memory changes (1-32) in one transaction: adds, removes, and replaces. All changes are validated first; if any one is bad, nothing is applied. Each target id is used at most once per batch. Report the total count afterwards.",
+            required = listOf("operations"),
+            props = mapOf(
+                "operations" to prop("string", "JSON array of changes, each {op: add|remove|replace, id?, content?, kind?, contactQuery?, relationshipRole?, expiresAt?, clearExpiry?}. add needs content; replace needs id + content; remove needs id."),
+            ),
+        ),
+        tool(
+            name = "memory_remove",
+            method = "memory.remove",
+            description = "Delete one long-term memory by its [#id]. The id comes from a memory the brain has already shown (injected memories carry [#id]); do not guess an id. Deleting is permanent.",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("integer", "Memory id, the [#number] from an injected memory."),
+            ),
+        ),
+        tool(
+            name = "memory_replace",
+            method = "memory.replace",
+            description = "Replace one long-term memory (by [#id]) with new full text. kind/contact/role left empty keep the old entry's values; expiresAt and clearExpiry both left out keep the old expiry. The id comes from a memory the brain has already shown; do not guess an id.",
+            required = listOf("id", "content"),
+            props = mapOf(
+                "id" to prop("integer", "Memory id, the [#number] from an injected memory."),
+                "content" to prop("string", "The full replacement text."),
+                "kind" to propEnum("New kind, or omit to keep the old one.", listOf("general", "fact", "preference", "profile", "relationship_context")),
+                "contactQuery" to prop("string", "kind=relationship_context 时必填：联系人是谁。"),
+                "relationshipRole" to prop("string", "kind=relationship_context 时可填：这个人跟用户的关系。"),
+                "expiresAt" to prop("string", "New expiry: yyyy-MM-dd or epoch milliseconds. Omit to keep the old expiry."),
+                "clearExpiry" to prop("boolean", "true = drop the expiry (keep forever). Default false.", default = false),
+            ),
+        ),
+        // 第 118 批：FoneClaw 语音备忘工具（voice_memo_* 两个，目录 1:1）。读/改
+        // 的是语音纪要存下来的备忘（内容是摘要/章节/全文三段式，录音转写在全文
+        // 里）。改的是整理后的文字，不重转写录音；Jarvis 不做说话人区分，句
+        // 子也没有单独索引，改章节用 chapterEdits 按序号改。
+        tool(
+            name = "voice_memo_read",
+            method = "voice_memo.read",
+            description = "Read a voice memo (a voice note saved by the voice-note feature: summary + numbered chapters + full transcript). Omit memoId to read the latest one. Returns the memo id, its revision number (pass it back unchanged to voice_memo_update), summary, chapters, and the transcript (first 3000 chars + total length).",
+            required = emptyList(),
+            props = mapOf(
+                "memoId" to prop("integer", "Memo id. Omit to read the latest voice memo.", default = 0),
+            ),
+        ),
+        tool(
+            name = "voice_memo_update",
+            method = "voice_memo.update",
+            description = "Update a voice memo's organized text. revision must match the number voice_memo_read returned — a mismatch reports a conflict and changes nothing (read again, then merge). summary replaces the summary, keyPoints replaces the chapters, actionItems replaces the to-do section, navigationPlaces replaces the places section, chapterEdits edits single chapters by 1-based number. Fields left out are untouched. Only the organized text changes; the audio is not re-transcribed.",
+            required = listOf("revision"),
+            props = mapOf(
+                "memoId" to prop("integer", "Memo id. Omit to update the latest voice memo.", default = 0),
+                "revision" to prop("integer", "Revision number from voice_memo_read, passed back unchanged."),
+                "summary" to prop("string", "New summary text (replaces the whole summary section)."),
+                "keyPoints" to prop("string", "JSON array of strings: new chapter list (replaces all chapters)."),
+                "actionItems" to prop("string", "JSON array of strings: new to-do list (replaces the to-do section)."),
+                "navigationPlaces" to prop("string", "JSON array of strings: new places list (replaces the places section)."),
+                "chapterEdits" to prop("string", "JSON array of {index, text}: edit single chapters by 1-based number, e.g. [{\"index\": 2, \"text\": \"new text\"}]."),
             ),
         ),
         // 第 113 批：FoneClaw 邮件工具（mail_* 六个，目录 1:1；只走 IMAP/SMTP，
@@ -1009,6 +1127,15 @@ object ToolSchemas {
             required = emptyList(),
             props = emptyMap<String, JSONObject>(),
         ),
+        // 第 118 批：FoneClaw 名字 foneclaw_permission_status，与
+        // device_permission_status 同一个工具（device.permission_status）。
+        tool(
+            name = "foneclaw_permission_status",
+            method = "device.permission_status",
+            description = "FoneClaw 名字：查 Jarvis 自己的权限状态（与 device_permission_status 同一个工具）。运行时权限加特殊权限（写设置、勿扰、用量访问、悬浮窗、电池优化豁免、无障碍、通知监听）一次读完，只读不改。",
+            required = emptyList(),
+            props = emptyMap<String, JSONObject>(),
+        ),
         tool(
             name = "open_bluetooth",
             method = "device.bluetooth.open",
@@ -1287,6 +1414,41 @@ object ToolSchemas {
                 "targetApp" to prop("string", "targetType=app 时要打开的应用（包名或显示名）。"),
             ),
         ),
+        // 第 118 批：FoneClaw 屏幕补充工具（scroll / screen_ime_enter /
+        // screen_run_segment，目录 1:1）。
+        tool(
+            name = "scroll",
+            method = "screen.scroll",
+            description = "Scroll the current app: first tries the accessibility scroll action on a scrollable node (the eid node, or the largest scroll container on screen when no eid is given); when the screen exposes no usable scroll container, falls back to a bounded slow swipe. Direction is where the viewport goes: down reveals content below, up above, right to the right, left to the left. distance is how many scrolls (1-10, one is about a page). Returns a summary plus a fresh element list (no screenshot) — use the returned tree for the next action; the tree alone does not prove the content changed.",
+            required = listOf("direction"),
+            props = mapOf(
+                "direction" to propEnum("Where the viewport goes.", listOf("down", "up", "left", "right")),
+                "distance" to prop("integer", "How many scrolls (1-10, one is about a page). Default 1.", default = 1),
+                "eid" to prop("string", "Node to scroll, from the latest get_screen_info list (e.g. e7). Omit to scroll the largest scroll container on screen."),
+            ),
+        ),
+        tool(
+            name = "screen_ime_enter",
+            method = "screen.submit_input",
+            description = "FoneClaw 名字：触发当前已聚焦的可编辑框的键盘动作（与 submit_input 同一个工具）。按那个框自己声明的动作来：搜索、提交表单或发送消息，具体是哪一个看框的设置；不改文字、不插换行。只在明确要提交时用，不要对没确认的提交重放。Android 11 以上、且编辑器声明了 ACTION_IME_ENTER 才有效。",
+            required = emptyList(),
+            props = mapOf(
+                "id" to prop("string", "要提交的输入框的资源 id。省略时用当前已聚焦的框。"),
+            ),
+        ),
+        tool(
+            name = "screen_run_segment",
+            method = "screen.run_segment",
+            description = "Advance a local GUI goal with several dependent actions using fresh screens. Give the ordered steps and a clear stop condition (stopText or stopNodeId — at least one is required); the segment reads the initial screen itself, runs each step, re-reads after every step, and stops early when the stop condition appears. Prefer ime_enter steps when the focused editor exposes a keyboard action. One step gets at most two retries with fresh observations; exhausted retries end only this segment (the rest is left to atomic screen tools). Returns the performed actions plus the latest screen — completion is only a suggestion, verify from the returned screen. Prefer atomic tools for a single action. This must be the only screen call in this model response.",
+            required = listOf("steps"),
+            props = mapOf(
+                "segmentId" to prop("string", "Label for this run (e.g. open-wechat-moments). Jarvis keeps no stored segment library — steps must be given on every call."),
+                "steps" to prop("string", "JSON array of steps, each {action, ...}: tap {eid}, type {text, eid?}, ime_enter {}, wait {ms, max 5000}, swipe {x1,y1,x2,y2 in 0-1000}, scroll {eid?, direction, distance?}. At most 20 steps."),
+                "stopText" to prop("string", "Stop when this text appears on screen."),
+                "stopNodeId" to prop("string", "Stop when this node (e.g. e12) appears on screen."),
+                "maxSteps" to prop("integer", "Max steps to run (1-20). Default 20.", default = 20),
+            ),
+        ),
         tool(
             name = "camera_take_photo",
             method = "camera.take_photo",
@@ -1483,6 +1645,78 @@ object ToolSchemas {
                 "title" to prop("string", "快捷方式名字。"),
                 "description" to prop("string", "一句话说明这个快捷方式是干什么的。"),
                 "stepsJson" to prop("string", "步骤的 JSON 数组字符串，每步 {toolName, arguments}，toolName 必须是 ToolSchemas 里有的工具名。"),
+            ),
+        ),
+        // 第 118 批：FoneClaw 行程计划工具（travel_plan_* 四个，目录 1:1）。
+        // 只存行程，不建日历、不建待办、不订票、不订房。行程内容由大脑按用户
+        // 给的事实编，工具只校验形状；缺了必填的行程事实（目的地、出发地、
+        // 出发时间）就拒绝，不编默认值。改行程要传当前修订号，对不上就报冲突。
+        tool(
+            name = "travel_plan_create",
+            method = "travel_plan.create",
+            description = "Save a complete new travel plan (data only — no calendar entries, no bookings). Destination, departure place, departure time, per-day itinerary, preparation checklist and packing list are all required; the tool checks their shape but never invents trip facts. A retry with the same id and identical content returns the existing plan; the same id with different content is refused.",
+            required = listOf("destination", "departure", "departureTime", "days", "preparation", "packing"),
+            props = mapOf(
+                "id" to prop("string", "Plan id, lowercase letters/digits/hyphens (e.g. beijing-2026-12-20). Omit to derive one from destination + first date."),
+                "destination" to prop("string", "Destination, or the city route in order."),
+                "departure" to prop("string", "Departure place."),
+                "departureTime" to prop("string", "Departure time, HH:mm (e.g. 08:30)."),
+                "cityLegs" to prop("string", "JSON array of city legs, each {city, arrive?, depart?}. Omit for a single-city trip."),
+                "days" to prop("string", "JSON array of days, each {date: yyyy-MM-dd, stops: [{start: HH:mm, minutes: 1-1440, title, kind?, note?}]}. Dates in order, at least one stop per day."),
+                "preparation" to prop("string", "JSON array of strings: pre-trip preparation checklist (non-empty)."),
+                "packing" to prop("string", "Packing list as a JSON object (by category) or array (non-empty)."),
+                "budget" to prop("string", "Budget, e.g. 5000. Omit when unknown."),
+                "currency" to prop("string", "Budget currency, e.g. CNY. Default CNY.", default = "CNY"),
+                "travelers" to prop("integer", "Number of travelers. Default 1.", default = 1),
+                "pace" to prop("string", "Pace, e.g. relaxed / moderate / tight."),
+                "places" to prop("string", "Places to visit, as text."),
+                "zoneId" to prop("string", "Timezone id, e.g. Asia/Shanghai."),
+                "other" to prop("string", "Anything else about the trip."),
+            ),
+        ),
+        tool(
+            name = "travel_plan_read",
+            method = "travel_plan.read",
+            description = "Read a saved travel plan in full. Read before updating — the update needs the current revision number.",
+            required = listOf("id"),
+            props = mapOf(
+                "id" to prop("string", "Plan id, from travel_plan_create."),
+            ),
+        ),
+        tool(
+            name = "travel_plan_update",
+            method = "travel_plan.update",
+            description = "Update a saved travel plan. Only the fields given change; the rest stay. revision must match the current one — a mismatch reports a conflict and changes nothing (read again, then merge). mode=EDIT changes parts of the plan, REPLAN reworks the whole trip. Changing days archives the old version.",
+            required = listOf("id", "revision"),
+            props = mapOf(
+                "id" to prop("string", "Plan id."),
+                "revision" to prop("integer", "Current revision number from travel_plan_read."),
+                "mode" to propEnum("EDIT = change parts, REPLAN = rework the whole trip. Default EDIT.", listOf("EDIT", "REPLAN")),
+                "destination" to prop("string", "New destination (omit to keep)."),
+                "departure" to prop("string", "New departure place (omit to keep)."),
+                "departureTime" to prop("string", "New departure time, HH:mm (omit to keep)."),
+                "cityLegs" to prop("string", "New city legs as a JSON array (omit to keep)."),
+                "days" to prop("string", "New days as a JSON array (omit to keep). Dates in order, at least one stop per day."),
+                "preparation" to prop("string", "New preparation checklist as a JSON array (omit to keep)."),
+                "packing" to prop("string", "New packing list as a JSON object or array (omit to keep)."),
+                "budget" to prop("string", "New budget (omit to keep)."),
+                "currency" to prop("string", "New budget currency (omit to keep)."),
+                "travelers" to prop("integer", "New traveler count (omit or 0 to keep)."),
+                "pace" to prop("string", "New pace (omit to keep)."),
+                "places" to prop("string", "New places text (omit to keep)."),
+                "zoneId" to prop("string", "New timezone id (omit to keep)."),
+                "other" to prop("string", "New other-notes text (omit to keep)."),
+            ),
+        ),
+        tool(
+            name = "travel_plan_append_days",
+            method = "travel_plan.append_days",
+            description = "Add days to the end of a saved travel plan. The new days must start the day after the plan's last day and run consecutively. revision must match the current one — a mismatch reports a conflict and changes nothing. The old version is archived.",
+            required = listOf("id", "revision", "newDays"),
+            props = mapOf(
+                "id" to prop("string", "Plan id."),
+                "revision" to prop("integer", "Current revision number from travel_plan_read."),
+                "newDays" to prop("string", "JSON array of days to append, each {date: yyyy-MM-dd, stops: [{start: HH:mm, minutes: 1-1440, title, kind?, note?}]}, starting the day after the last existing day."),
             ),
         ),
         tool(

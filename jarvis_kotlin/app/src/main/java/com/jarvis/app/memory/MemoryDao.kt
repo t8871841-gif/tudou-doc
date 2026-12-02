@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 
 @Dao
 interface MemoryDao {
@@ -19,6 +20,14 @@ interface MemoryDao {
 
     @Query("DELETE FROM jarvis_memories WHERE id = :id")
     suspend fun deleteMemoryById(id: Long)
+
+    // 第 118 批：memory_batch 的一个事务——先删后插，中间出错整批回滚。
+    // 调用方先校验好（目标存在、每个目标只用一次），这里只执行。
+    @Transaction
+    suspend fun applyBatch(inserts: List<MemoryItem>, removeIds: List<Long>) {
+        for (id in removeIds) deleteMemoryById(id)
+        for (item in inserts) insertMemory(item)
+    }
 
     @Query("DELETE FROM jarvis_memories")
     suspend fun clearAllMemories()

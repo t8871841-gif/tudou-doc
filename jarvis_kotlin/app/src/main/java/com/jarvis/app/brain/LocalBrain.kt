@@ -1117,6 +1117,19 @@ class LocalBrain(
         "sysinfo.thread" -> "读系统信息会话"
         "sysinfo.mark_reviewed" -> "标系统信息已读"
         "sysinfo.delete" -> "删系统信息缓存"
+        // 第 118 批：记忆、行程计划、语音备忘、滚动、跑一段界面操作。
+        "screen.scroll" -> "滚动"
+        "screen.run_segment" -> "跑界面步骤"
+        "memory.add" -> "记下来"
+        "memory.batch" -> "批量改记忆"
+        "memory.remove" -> "删记忆"
+        "memory.replace" -> "换记忆"
+        "travel_plan.create" -> "存行程计划"
+        "travel_plan.read" -> "读行程计划"
+        "travel_plan.update" -> "改行程计划"
+        "travel_plan.append_days" -> "续行程"
+        "voice_memo.read" -> "读语音备忘"
+        "voice_memo.update" -> "改语音备忘"
         else -> method
     }
 

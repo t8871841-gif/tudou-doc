@@ -46,6 +46,8 @@ object ToolApproval {
         "screen.long_press_id" to Risk.LOW,
         "screen.long_press" to Risk.LOW,
         "screen.swipe" to Risk.LOW,
+        // 第 118 批：scroll 是只读式滚动（目录原话：LOW）。
+        "screen.scroll" to Risk.LOW,
         "screen.wait" to Risk.LOW,
         "screen.look_region" to Risk.LOW,
         "device.connectivity" to Risk.LOW,
@@ -82,6 +84,10 @@ object ToolApproval {
         "task.update" to Risk.LOW,
         "skill.preview_import" to Risk.LOW,
         "plugin.search" to Risk.LOW,
+        // 第 118 批：记一条、换一条记忆是 LOW（目录原话都是 Auto；只存用户
+        // 说过或让记的事实，不编造）。
+        "memory.add" to Risk.LOW,
+        "memory.replace" to Risk.LOW,
         // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
         // 第 117 批：系统信息查询与读会话（目录原话）。
         "sysinfo.query" to Risk.SENSITIVE_READ,
@@ -124,6 +130,9 @@ object ToolApproval {
         "skill.list" to Risk.SENSITIVE_READ,
         "skill.load" to Risk.SENSITIVE_READ,
         "skill.proposals_list" to Risk.SENSITIVE_READ,
+        // 第 118 批：读行程计划、读语音备忘是读本地用户数据（目录原话）。
+        "travel_plan.read" to Risk.SENSITIVE_READ,
+        "voice_memo.read" to Risk.SENSITIVE_READ,
         // DEVICE_CONTROL：改本机状态——FoneClaw 目录里都是 Require approval。
         "screen.type" to Risk.DEVICE_CONTROL,
         "screen.global" to Risk.DEVICE_CONTROL,
@@ -189,6 +198,13 @@ object ToolApproval {
         "skill.proposals_accept" to Risk.DEVICE_CONTROL,
         // 第 117 批：系统信息标已读（目录原话：DEVICE_CONTROL）。
         "sysinfo.mark_reviewed" to Risk.DEVICE_CONTROL,
+        // 第 118 批：跑一段界面操作、建/改/续行程计划、改语音备忘是改本机
+        // 状态（目录原话都是 DEVICE_CONTROL）。
+        "screen.run_segment" to Risk.DEVICE_CONTROL,
+        "travel_plan.create" to Risk.DEVICE_CONTROL,
+        "travel_plan.update" to Risk.DEVICE_CONTROL,
+        "travel_plan.append_days" to Risk.DEVICE_CONTROL,
+        "voice_memo.update" to Risk.DEVICE_CONTROL,
         // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
         "screen.submit_input" to Risk.EXTERNAL_EFFECT,
         "device.dial" to Risk.EXTERNAL_EFFECT,
@@ -215,6 +231,10 @@ object ToolApproval {
         "skill.proposals_reject" to Risk.DESTRUCTIVE,
         // 第 117 批：删系统信息缓存（目录原话：DESTRUCTIVE；只删缓存，不动原件）。
         "sysinfo.delete" to Risk.DESTRUCTIVE,
+        // 第 118 批：批量改记忆、删记忆（目录原话都是 DESTRUCTIVE；批量里
+        // 含删/换，一律按最严重的算）。
+        "memory.batch" to Risk.DESTRUCTIVE,
+        "memory.remove" to Risk.DESTRUCTIVE,
     )
 
     fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ

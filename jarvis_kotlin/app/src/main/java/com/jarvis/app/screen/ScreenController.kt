@@ -1657,6 +1657,212 @@ class ScreenController(
     }
 
     /**
+     * 第 118 批：FoneClaw scroll —— 在一个节点上滚（目录 1:1）。
+     *
+     * 先试无障碍滚动动作（ACTION_SCROLL_FORWARD/BACKWARD）：有 eid 时先
+     * 把那个节点在树里找回来，滚它自己，没有就滚它最近的可滚祖先；没给
+     * eid 时滚屏上最大的可滚节点（通常就是主列表）。动作一次约滚一页，
+     * distance（1–10）是要滚几次，滚到头（动作返回 false）就停。方向是
+     * 视口要去的地方：down 看下面的内容，up 看上面的，right 看右边的，
+     * left 看左边的；横向列表上 FORWARD 就是往右、BACKWARD 就是往左。
+     * 树里一个可滚节点都没有时，退回一次不带甩的慢滑（跟 screen.swipe
+     * 的慢滑同一路），并在结果里明说走了滑屏兜底——滑屏不等于节点滚动。
+     */
+    fun scrollNode(eid: String?, direction: String, distance: Int): JSONObject {
+        val d = direction.trim()
+        val forward = when {
+            d.equals("down", ignoreCase = true) || d.equals("forward", ignoreCase = true) ||
+                d.equals("right", ignoreCase = true) -> true
+            d.equals("up", ignoreCase = true) || d.equals("backward", ignoreCase = true) ||
+                d.equals("left", ignoreCase = true) -> false
+            else -> throw IllegalArgumentException(
+                "scroll 的 direction 只要 down/up/left/right（或 forward/backward），你给的是「$direction」"
+            )
+        }
+        val horizontal = d.equals("left", ignoreCase = true) || d.equals("right", ignoreCase = true)
+        val times = distance.coerceIn(1, 10)
+        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+            else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        val root = activeRoot() ?: throw IllegalStateException("no active window")
+        try {
+            val start: AccessibilityNodeInfo? = if (!eid.isNullOrEmpty()) {
+                findLiveNodeInfo(root, lookupEid(eid))
+            } else {
+                null
+            }
+            val target = when {
+                start != null -> nearestScrollable(start, root)
+                eid.isNullOrEmpty() -> findLargestScrollable(root)
+                else -> null
+            }
+            if (target != null) {
+                try {
+                    var performed = 0
+                    var reachedEnd = false
+                    for (i in 0 until times) {
+                        if (target.performAction(action.id)) {
+                            performed++
+                        } else {
+                            reachedEnd = true
+                            break
+                        }
+                    }
+                    return JSONObject()
+                        .put("performed", performed > 0)
+                        .put("scrolls", performed)
+                        .put("requested", times)
+                        .put("direction", d.lowercase())
+                        .put("via", "scroll_action")
+                        .apply {
+                            if (reachedEnd) put("end_reached", true)
+                            if (!eid.isNullOrEmpty()) put("eid", eid)
+                        }
+                } finally {
+                    if (target !== root) target.recycle()
+                }
+            }
+            // 树里没有可滚节点：退回一次慢滑（不带甩），并明说走了兜底。
+            // 方向是视口要去的地方：往下看就从下往上滑，往右看就从右往左滑。
+            val swipeResult = if (horizontal) {
+                val cy = screenH / 2
+                val x1 = if (forward) screenW * 3 / 4 else screenW / 4
+                val x2 = if (forward) screenW / 4 else screenW * 3 / 4
+                swipe(x1, cy, x2, cy, 300L, false)
+            } else {
+                val cx = screenW / 2
+                val y1 = if (forward) screenH * 3 / 4 else screenH / 4
+                val y2 = if (forward) screenH / 4 else screenH * 3 / 4
+                swipe(cx, y1, cx, y2, 300L, false)
+            }
+            return swipeResult
+                .put("direction", d.lowercase())
+                .put("via", "swipe_fallback")
+                .put("note", "no scrollable node in the tree — fell back to a slow swipe, which is not a node scroll")
+        } finally {
+            root.recycle()
+        }
+    }
+
+    /**
+     * [findLiveNode] 的节点版：把 eid 指的节点活着找回来，调用方负责 recycle。
+     * 找不回来返回 null（节点已滚走或页面变了），不抛错——调用方会退回滑屏。
+     * 匹配逻辑跟 [findLiveNode] 一样：先按 viewId 找离记住的中心最近的，再按
+     * bounds 精确匹配。根节点本身从不返回（调用方还要 recycle 它）。
+     */
+    private fun findLiveNodeInfo(root: AccessibilityNodeInfo, entry: EidEntry): AccessibilityNodeInfo? {
+        if (root.packageName?.toString() != entry.pkg) return null
+        if (!entry.viewId.isNullOrEmpty()) {
+            val matches = runCatching {
+                root.findAccessibilityNodeInfosByViewId(entry.viewId)
+            }.getOrNull().orEmpty()
+            var best: AccessibilityNodeInfo? = null
+            var bestDist = Long.MAX_VALUE
+            for (m in matches) {
+                val r = Rect()
+                runCatching { m.getBoundsInScreen(r) }
+                if (r.width() > 0 && r.height() > 0) {
+                    val cx = (r.left + r.right) / 2
+                    val cy = (r.top + r.bottom) / 2
+                    val dx = (cx - entry.px[0]).toLong()
+                    val dy = (cy - entry.px[1]).toLong()
+                    val dist = dx * dx + dy * dy
+                    if (dist < bestDist) {
+                        best?.recycle()
+                        bestDist = dist
+                        best = m
+                    } else {
+                        m.recycle()
+                    }
+                } else {
+                    m.recycle()
+                }
+            }
+            return best
+        }
+        for (i in 0 until root.childCount) {
+            val child = runCatching { childOf(root, i) }.getOrNull() ?: continue
+            val hit = findNodeInfoByBounds(child, entry.bounds, WalkBudget(SEARCH_BUDGET_MS))
+            if (hit != null) {
+                if (hit !== child) child.recycle()
+                return hit
+            }
+            child.recycle()
+        }
+        return null
+    }
+
+    /** [findNodeByBounds] 的节点版：返回匹配的节点本身（调用方负责 recycle）。 */
+    private fun findNodeInfoByBounds(node: AccessibilityNodeInfo, bounds: String, budget: WalkBudget): AccessibilityNodeInfo? {
+        val r = Rect()
+        runCatching { node.getBoundsInScreen(r) }
+        if (r.width() > 0 && r.height() > 0 && "${r.left},${r.top},${r.right},${r.bottom}" == bounds) {
+            return node
+        }
+        for (i in 0 until node.childCount) {
+            if (budget.spent()) return null
+            val child = runCatching { childOf(node, i) }.getOrNull() ?: continue
+            val hit = findNodeInfoByBounds(child, bounds, budget)
+            if (hit != null) {
+                if (hit !== child) child.recycle()
+                return hit
+            }
+            child.recycle()
+        }
+        return null
+    }
+
+    /** 从这个节点往上找最近的可滚祖先（包括自己）；调用方负责 recycle 返回的节点。走到根节点还没找到就停——根节点归 scrollNode 的 finally recycle，这里不能动它（否则会重复 recycle）。 */
+    private fun nearestScrollable(start: AccessibilityNodeInfo, root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var cur: AccessibilityNodeInfo? = start
+        while (cur != null) {
+            if (cur.isScrollable) return cur
+            if (cur === root) return null
+            val parent = runCatching { cur.parent }.getOrNull()
+            cur.recycle()
+            cur = parent
+        }
+        return null
+    }
+
+    /**
+     * 屏上最大的可滚节点（按面积）：没给 eid 时的默认滚动目标，通常是主列表。
+     * 栈式遍历，中间节点随手 recycle，只留最大的那个给调用方。
+     */
+    private fun findLargestScrollable(root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
+        var best: AccessibilityNodeInfo? = null
+        var bestArea = 0L
+        val budget = WalkBudget(SEARCH_BUDGET_MS)
+        val stack = ArrayDeque<AccessibilityNodeInfo>()
+        stack.add(root)
+        while (stack.isNotEmpty()) {
+            if (budget.spent()) {
+                // 预算用完：栈里剩下的节点都要 recycle 掉，只留 best 给调用方。
+                while (stack.isNotEmpty()) stack.removeLast().recycle()
+                break
+            }
+            val n = stack.removeLast()
+            var keep = false
+            if (n.isScrollable) {
+                val r = Rect()
+                runCatching { n.getBoundsInScreen(r) }
+                val area = r.width().toLong() * r.height()
+                if (area > bestArea) {
+                    best?.let { if (it !== root) it.recycle() }
+                    bestArea = area
+                    best = n
+                    keep = true
+                }
+            }
+            for (i in 0 until n.childCount) {
+                val c = runCatching { childOf(n, i) }.getOrNull() ?: continue
+                stack.add(c)
+            }
+            if (!keep && n !== root) n.recycle()
+        }
+        return best
+    }
+
+    /**
      * Where a fling ended up, in the only terms a blind screen allows: whether
      * anything moved, the picture if it did, and a plain word about the case
      * that matters — a fling that moves nothing means the list is at its end.

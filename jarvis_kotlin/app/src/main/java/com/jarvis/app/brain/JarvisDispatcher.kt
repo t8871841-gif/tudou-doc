@@ -15,11 +15,15 @@ import com.jarvis.app.command.DeviceCommands
 import com.jarvis.app.command.LocalCommands
 import com.jarvis.app.command.MailCommands
 import com.jarvis.app.command.MemoCommands
+import com.jarvis.app.command.MemoryCommands
 import com.jarvis.app.command.PluginCommands
+import com.jarvis.app.command.ScreenSegmentCommands
 import com.jarvis.app.command.SkillCommands
 import com.jarvis.app.command.SysinfoCommands
 import com.jarvis.app.command.SystemSettingsCommands
 import com.jarvis.app.command.TaskCommands
+import com.jarvis.app.command.TravelPlanCommands
+import com.jarvis.app.command.VoiceMemoCommands
 import com.jarvis.app.command.VolumeCommands
 import com.jarvis.app.command.WorkflowCommands
 import com.jarvis.app.command.WebCommands
@@ -218,10 +222,36 @@ class JarvisDispatcher(
             }
             "screen.submit_input" -> controller.submitInput(args.optString("id").ifEmpty { null })
             "screen.global" -> {
-                val action = args.optString("action")
-                require(action.isNotEmpty()) { "screen.global requires string action" }
+                // 第 118 批：FoneClaw 名字 system_panel_open 传 panel，Andee
+                // 工具传 action，两个名字都接（panel 只要 notifications /
+                // quick_settings 两个值）。
+                val action = args.optString("action").ifEmpty { args.optString("panel") }
+                require(action.isNotEmpty()) { "screen.global requires string action (or panel: notifications / quick_settings)" }
                 controller.globalAction(action)
             }
+            // 第 118 批：FoneClaw scroll——无障碍滚动动作优先，滑屏兜底；
+            // 目录要回一份新鲜的树（不要截图），附在这里。
+            "screen.scroll" -> {
+                val result = controller.scrollNode(
+                    eid = args.optString("eid").ifEmpty { null },
+                    direction = args.optString("direction", "down"),
+                    distance = args.optInt("distance", 1),
+                )
+                val tree = runCatching {
+                    controller.dumpUiTree(verbose = false, withShot = false)
+                }.getOrNull()
+                if (tree != null) result.put("tree", tree.optString("elements")) else result
+            }
+            // 第 118 批：FoneClaw screen_run_segment——一次授权跑一段有依赖
+            // 的界面操作，每步之间重新读屏，停在停止条件或重试耗尽。
+            "screen.run_segment" -> ScreenSegmentCommands.runSegment(
+                controller,
+                segmentId = args.optString("segmentId"),
+                stepsJson = args.optString("steps"),
+                stopText = args.optString("stopText"),
+                stopNodeId = args.optString("stopNodeId"),
+                maxSteps = args.optInt("maxSteps", 20),
+            )
             "device.launch" -> deviceActions.launchApp(
                 pkg = args.optString("pkg").ifEmpty { null },
                 label = args.optString("label").ifEmpty { null },
@@ -454,6 +484,45 @@ class JarvisDispatcher(
                 ctx,
                 id = args.optLong("id", 0L),
                 done = args.optBoolean("done", true),
+            )
+            // 第 118 批：FoneClaw 长期记忆工具（memory_* 四个，目录 1:1）。
+            "memory.add" -> MemoryCommands.addMemory(
+                ctx,
+                content = args.optString("content"),
+                kind = args.optString("kind"),
+                contactQuery = args.optString("contactQuery"),
+                relationshipRole = args.optString("relationshipRole"),
+                expiresAt = args.optString("expiresAt"),
+            )
+            "memory.batch" -> MemoryCommands.batchMemories(
+                ctx,
+                changesJson = args.optString("operations"),
+            )
+            "memory.remove" -> MemoryCommands.removeMemory(ctx, id = args.optLong("id", 0L))
+            "memory.replace" -> MemoryCommands.replaceMemory(
+                ctx,
+                id = args.optLong("id", 0L),
+                content = args.optString("content"),
+                kind = args.optString("kind"),
+                contactQuery = args.optString("contactQuery"),
+                relationshipRole = args.optString("relationshipRole"),
+                expiresAt = args.optString("expiresAt"),
+                clearExpiry = args.optBoolean("clearExpiry", false),
+            )
+            // 第 118 批：FoneClaw 语音备忘工具（voice_memo_* 两个，目录 1:1）。
+            "voice_memo.read" -> VoiceMemoCommands.readVoiceMemo(
+                ctx,
+                memoId = args.optLong("memoId", 0L),
+            )
+            "voice_memo.update" -> VoiceMemoCommands.updateVoiceMemo(
+                ctx,
+                memoId = args.optLong("memoId", 0L),
+                revision = args.optLong("revision", 0L),
+                summary = args.optString("summary"),
+                keyPoints = args.optString("keyPoints"),
+                actionItems = args.optString("actionItems"),
+                navigationPlaces = args.optString("navigationPlaces"),
+                chapterEdits = args.optString("chapterEdits"),
             )
             // 第 113 批：FoneClaw 邮件工具（mail_* 六个，目录 1:1；IMAP/SMTP）。
             "mail.account_list" -> MailCommands.listAccounts(
@@ -788,6 +857,56 @@ class JarvisDispatcher(
                 title = args.optString("title"),
                 description = args.optString("description"),
                 stepsJson = args.optString("stepsJson"),
+            )
+            // 第 118 批：FoneClaw 行程计划工具（travel_plan_* 四个，目录 1:1）。
+            // 只存行程，不建日历、不订票；改行程要传当前修订号，对不上就报冲突。
+            "travel_plan.create" -> TravelPlanCommands.createPlan(
+                ctx,
+                id = args.optString("id"),
+                destination = args.optString("destination"),
+                departure = args.optString("departure"),
+                departureTime = args.optString("departureTime"),
+                cityLegs = args.optString("cityLegs"),
+                days = args.optString("days"),
+                preparation = args.optString("preparation"),
+                packing = args.optString("packing"),
+                budget = args.optString("budget"),
+                currency = args.optString("currency", "CNY"),
+                travelers = args.optInt("travelers", 1),
+                pace = args.optString("pace"),
+                places = args.optString("places"),
+                zoneId = args.optString("zoneId"),
+                other = args.optString("other"),
+            )
+            "travel_plan.read" -> TravelPlanCommands.readPlan(
+                ctx,
+                id = args.optString("id"),
+            )
+            "travel_plan.update" -> TravelPlanCommands.updatePlan(
+                ctx,
+                id = args.optString("id"),
+                revision = args.optInt("revision", 0),
+                mode = args.optString("mode"),
+                destination = args.optString("destination"),
+                departure = args.optString("departure"),
+                departureTime = args.optString("departureTime"),
+                cityLegs = args.optString("cityLegs"),
+                days = args.optString("days"),
+                preparation = args.optString("preparation"),
+                packing = args.optString("packing"),
+                budget = args.optString("budget"),
+                currency = args.optString("currency"),
+                travelers = args.optInt("travelers", 0),
+                pace = args.optString("pace"),
+                places = args.optString("places"),
+                zoneId = args.optString("zoneId"),
+                other = args.optString("other"),
+            )
+            "travel_plan.append_days" -> TravelPlanCommands.appendDays(
+                ctx,
+                id = args.optString("id"),
+                revision = args.optInt("revision", 0),
+                newDays = args.optString("newDays"),
             )
             "skill.add" -> SkillCommands.addSkill(
                 ctx,
