@@ -53,11 +53,12 @@ android {
         buildConfig = true
     }
     // 第 113 批的两个邮件库（android-mail 与 android-activation）都自带
-    // META-INF/NOTICE.md，打包合并时重名报错（jk-v144 失败原因）：排除它，
-    // 两个文件内容相同，丢一个不影响。
+    // META-INF/NOTICE.md 与 META-INF/LICENSE.md，打包合并时重名报错
+    //（jk-v144、jk-v145 失败原因）：排除这两类文件，两个库里的内容相同，
+    // 丢了不影响运行。
     packaging {
         resources {
-            excludes += "META-INF/NOTICE.md"
+            excludes += "META-INF/*.md"
         }
     }
     compileOptions {
