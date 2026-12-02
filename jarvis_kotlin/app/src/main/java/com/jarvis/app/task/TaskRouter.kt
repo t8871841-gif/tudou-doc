@@ -188,6 +188,73 @@ object TaskRouter {
         return SEND_SHAPES.any { it.containsMatchIn(t) } || matchesDeepSeekRule(t)
     }
 
+    // ---- 以点带面（2026-12-02）：工具全搬进来之后，门不能只认发消息/
+    // 跨应用几种句式——“查短信、看日程、开手电、记备忘、电量多少”全掉进
+    // 纯聊天，聊天手里又没有工具，模型只能说查不到。门放宽一档：只要像
+    // 是在要信息或要办事（数据词/动作词任一命中），就进任务大脑；大脑手
+    // 里有全部 165 个工具，用不上的直接回答，不会硬调工具。纯闲聊（打招
+    // 呼/道谢/讲笑话/问你是谁）一个词都不命中，照旧留给聊天。
+    // 刻意不收的三处，留给各自定义的本地路：
+    // - 天气：整句只问天气时不收，留给后面的天气块走真数据（批十），不进模型；
+    // - 点一下X：不收，留给 TAP_INTENT 直接点；
+    // - 裸发信息（没写给谁）：不收，留给后面的“发给谁？”反问。
+    // isTaskText 不动：行程待答（notTask）与技能让行还认窄口径，别惊动它们。
+    // 动作词只收多字实义形——单字“开/关/打/发/看”太散（开心、打招呼、看见
+    // 全中），宁可漏网也不把闲聊都推进大脑。
+    private val REQUEST_DOMAINS = listOf(
+        // 设备状态（device.*）
+        "电量", "电池", "内存", "存储", "空间", "信号", "网络", "流量",
+        "WiFi", "wifi", "无线网", "蓝牙", "定位", "位置", "步数", "在哪", "多远",
+        "手机状态", "设备状态", "体检", "耗电", "运行内存", "剩余空间",
+        "几点了", "现在几点", "闹钟",
+        // 短信/通话/通讯录（device.sms.* / device.call_log / device.contacts）
+        "短信", "验证码", "通话记录", "来电", "未接来电", "通讯录", "联系人", "电话号码",
+        // 邮件/日历（mail.* / calendar.*）
+        "邮件", "收件箱", "发件箱", "日历", "日程", "会议", "待办",
+        // 备忘/记忆（memo.* / memory.*）
+        "备忘", "备忘录", "笔记", "便签",
+        // 设备控制（device.wifi / bluetooth / volume / flashlight / dnd / settings）
+        "手电", "闪光灯", "勿扰", "飞行模式", "热点", "音量", "亮度", "省电",
+        // 位置/导航（device.location / map.*）
+        "导航", "路线", "地图",
+        // 拍照/截屏/相册（camera.* / screen.screenshot）
+        "拍照", "截屏", "截图", "相册", "照片",
+        // 应用（device.apps / device.launch / app.play_store_*）
+        "已装应用", "安装应用", "卸载",
+        // 定时/任务/技能/工作流/语音备忘（scheduled_task.* / task.* / skill.* / workflow.* / voice_memo.*）
+        "定时任务", "定时", "技能", "工作流", "语音备忘",
+        // 网页/比价（web.*）
+        "比价",
+        // 系统信息（sysinfo.*）
+        "系统信息",
+    )
+    private val REQUEST_VERBS = listOf(
+        "查询", "查看", "查", "搜", "搜索", "找",
+        "打开", "开启", "关闭", "调", "设置",
+        "打电话", "拨打", "发信息", "发消息", "发微信", "发短信", "发送", "发给",
+        "记住", "记下", "保存", "删除", "新建", "创建", "取消",
+        "告诉我", "帮我", "给我",
+        "订", "买", "拍", "分享", "转发", "清理", "重启", "锁屏", "静音", "提醒",
+    )
+
+    /** 像不像在要信息/要办事——进任务大脑的宽口径。只给 JarvisAgent 的大脑门用。 */
+    fun looksLikeRequest(text: String): Boolean {
+        val t = text.trim()
+        if (t.length < 2) return false
+        // 点一下X 留给 TAP_INTENT 直接点。
+        if (t.startsWith("点") || t.startsWith("点击") || t.startsWith("帮我点")) return false
+        val hasDomain = REQUEST_DOMAINS.any { t.contains(it) }
+        val hasVerb = REQUEST_VERBS.any { t.contains(it) }
+        if (!hasDomain && !hasVerb) return false
+        // 整句只问天气：留给后面的天气块走真数据，不进大脑（批十）。
+        if (t.contains("天气") && !hasDomain) return false
+        // 裸发信息（没写给谁）：留给后面的“发给谁？”反问。
+        if (isBareSend(t) && !isBareSendQuestion(t) &&
+            !t.contains("给") && !t.contains("向") && !t.contains("跟")
+        ) return false
+        return true
+    }
+
     /** 按开关 + 文本 + 断点定本次任务的模式：断点里有模式先沿用（续跑不换脑，
      * 中间改了开关也不影响）；手动档原样返回；"auto" 才走路由。 */
     fun resolve(ctx: Context, taskText: String, resumeMode: String? = null): Route {

@@ -402,8 +402,11 @@ object JarvisAgent {
             // 批四：技能命中先于视觉意图判定（命中即重播，不再走现场流程）
             // 批九：多步任务句式不参与技能匹配——它必须走任务大脑现场执行，
             // 不能被一段同名技能的旧录像顶替（见 handleUtterance 里的任务路由）。
+            // 以点带面（2026-12-02）：请求句式同理，不参与技能匹配，否则
+            // “查电量”会被一段旧录像顶替、工具照样调不起来。
             val skill = if (JarvisPrefs.isSkillEnabled(ctx) &&
-                !com.jarvis.app.task.TaskRouter.isTaskText(text)
+                !com.jarvis.app.task.TaskRouter.isTaskText(text) &&
+                !com.jarvis.app.task.TaskRouter.looksLikeRequest(text)
             ) {
                 SkillService.match(ctx, text)
             } else {
@@ -448,9 +451,14 @@ object JarvisAgent {
         // TAP_INTENT 之前：技能匹配在上层已对任务句式让行（见 submitText 处），
         // 到这里 skill 必为 null；单步「点一下X」仍归下面的 TAP_INTENT。
         // jk-v14 的失败正是这类句式一条意图都没命中、掉进聊天被模型复述。
-        if (com.jarvis.app.task.TaskRouter.isTaskText(text)) {
+        // 以点带面（2026-12-02）：请求句式（查短信、看日程、开手电、电量多少…）
+        // 也进任务大脑——大脑手里有全部 165 个工具，用不上的直接回答；
+        // 只认窄任务口径的旧门会让这些话掉进纯聊天、聊天又没有工具。
+        if (com.jarvis.app.task.TaskRouter.isTaskText(text) ||
+            com.jarvis.app.task.TaskRouter.looksLikeRequest(text)
+        ) {
             setState(ctx, "thinking")
-            AuditLog.append(ctx, "任务路由", text, "命中多步任务句式，进任务大脑（LocalBrain）")
+            AuditLog.append(ctx, "任务路由", text, "命中任务句式/请求句式，进任务大脑（LocalBrain）")
             com.jarvis.app.brain.BrainRunner.runTask(
                 ctx, text, isAlive = { mySeq == genSeq },
                 // 任务期逐步骤推 working 状态（与 thinking 区分，球转速另有一档），
