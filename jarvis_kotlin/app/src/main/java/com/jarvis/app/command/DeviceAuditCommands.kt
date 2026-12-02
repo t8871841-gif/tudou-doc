@@ -179,7 +179,8 @@ object DeviceAuditCommands {
         sb.append("无障碍服务：")
             .append(if (a11y.isEmpty()) "一个没开" else a11y.joinToString("、") { it.substringAfterLast("/") })
             .append("\n")
-        val listeners = Settings.Secure.getString(cr, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS)
+        // ENABLED_NOTIFICATION_LISTENERS 是 @hide 常量，公开 SDK 里没有，只能用字面值读同一项。
+        val listeners = Settings.Secure.getString(cr, "enabled_notification_listeners")
             .orEmpty().split(":").filter { it.isNotBlank() }
         sb.append("通知监听：")
             .append(if (listeners.isEmpty()) "一个没开" else listeners.joinToString("、") { it.substringAfterLast("/") })
@@ -343,7 +344,7 @@ object DeviceAuditCommands {
                     .orEmpty().contains(ctx.packageName)
             }.getOrDefault(false),
             "通知监听" to runCatching {
-                Settings.Secure.getString(cr, Settings.Secure.ENABLED_NOTIFICATION_LISTENERS)
+                Settings.Secure.getString(cr, "enabled_notification_listeners")
                     .orEmpty().contains(ctx.packageName)
             }.getOrDefault(false),
         )

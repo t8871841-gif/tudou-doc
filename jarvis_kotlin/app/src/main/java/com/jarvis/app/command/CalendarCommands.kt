@@ -704,7 +704,7 @@ object CalendarCommands {
                     CalendarContract.Calendars._ID,
                     CalendarContract.Calendars.CALENDAR_DISPLAY_NAME,
                     CalendarContract.Calendars.ACCOUNT_NAME,
-                    CalendarContract.Calendars.CAL_ACCESS_LEVEL,
+                    CalendarContract.Calendars.CALENDAR_ACCESS_LEVEL,
                     CalendarContract.Calendars.IS_PRIMARY,
                 ),
                 null, null, null,

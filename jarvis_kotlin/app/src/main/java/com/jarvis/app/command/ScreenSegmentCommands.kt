@@ -104,7 +104,8 @@ object ScreenSegmentCommands {
             }
             done.add(label)
             tree = treeElements(controller)
-            stopHit(tree, stopText.trim(), stopNodeId.trim())?.let { hit ->
+            val hit = stopHit(tree, stopText.trim(), stopNodeId.trim())
+            if (hit != null) {
                 stopped = "做到第 ${i + 1} 步后$hit，提前停了"
                 break
             }

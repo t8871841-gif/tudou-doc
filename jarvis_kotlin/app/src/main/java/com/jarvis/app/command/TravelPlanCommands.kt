@@ -115,7 +115,7 @@ object TravelPlanCommands {
         }
     }
 
-    private fun readPlan(ctx: Context, id: String): JSONObject? {
+    private fun readPlanDoc(ctx: Context, id: String): JSONObject? {
         val f = planFile(ctx, id)
         if (!f.exists()) return null
         return runCatching { JSONObject(f.readText()) }.getOrNull()
@@ -184,7 +184,7 @@ object TravelPlanCommands {
         val pid = id.trim().takeIf { it.isNotEmpty() } ?: slugify("$dest-${daysArr.optJSONObject(0)?.optString("date").orEmpty()}")
             ?: return "travel_plan_create 的 id 转不出来：给一个明确的 id（如 beijing-2026-12-20）"
         if (!validId(pid)) return "travel_plan_create 的 id 只要小写字母、数字、连字符，你给的是「$pid」"
-        val existing = readPlan(ctx, pid)
+        val existing = readPlanDoc(ctx, pid)
         val now = System.currentTimeMillis()
         if (existing != null) {
             val same = existing.optString("destination") == dest &&
@@ -234,7 +234,7 @@ object TravelPlanCommands {
     fun readPlan(ctx: Context, id: String): String {
         val pid = id.trim()
         if (pid.isEmpty()) return "travel_plan_read 需要 id（行程计划的 id）"
-        val doc = readPlan(ctx, pid) ?: return "没有 id 是「$pid」的行程计划"
+        val doc = readPlanDoc(ctx, pid) ?: return "没有 id 是「$pid」的行程计划"
         return doc.toString()
     }
 
@@ -266,7 +266,7 @@ object TravelPlanCommands {
     ): String {
         val pid = id.trim()
         if (pid.isEmpty()) return "travel_plan_update 需要 id"
-        val old = readPlan(ctx, pid) ?: return "没有 id 是「$pid」的行程计划（travel_plan_read 先读一下）"
+        val old = readPlanDoc(ctx, pid) ?: return "没有 id 是「$pid」的行程计划（travel_plan_read 先读一下）"
         val curRev = old.optInt("revision", 1)
         if (revision != curRev) {
             return "修订号对不上：你传的是 $revision，现在是 $curRev——先 travel_plan_read 重读，再合进去改，不要直接覆盖"
@@ -317,7 +317,7 @@ object TravelPlanCommands {
     fun appendDays(ctx: Context, id: String, revision: Int, newDays: String): String {
         val pid = id.trim()
         if (pid.isEmpty()) return "travel_plan_append_days 需要 id"
-        val old = readPlan(ctx, pid) ?: return "没有 id 是「$pid」的行程计划（travel_plan_read 先读一下）"
+        val old = readPlanDoc(ctx, pid) ?: return "没有 id 是「$pid」的行程计划（travel_plan_read 先读一下）"
         val curRev = old.optInt("revision", 1)
         if (revision != curRev) {
             return "修订号对不上：你传的是 $revision，现在是 $curRev——先 travel_plan_read 重读，再合进去改，不要直接覆盖"

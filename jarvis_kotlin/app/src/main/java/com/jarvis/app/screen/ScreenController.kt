@@ -1681,8 +1681,8 @@ class ScreenController(
         }
         val horizontal = d.equals("left", ignoreCase = true) || d.equals("right", ignoreCase = true)
         val times = distance.coerceIn(1, 10)
-        val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
-            else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+        val action = if (forward) AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_FORWARD
+            else AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_BACKWARD
         val root = activeRoot() ?: throw IllegalStateException("no active window")
         try {
             val start: AccessibilityNodeInfo? = if (!eid.isNullOrEmpty()) {
@@ -1815,10 +1815,11 @@ class ScreenController(
     private fun nearestScrollable(start: AccessibilityNodeInfo, root: AccessibilityNodeInfo): AccessibilityNodeInfo? {
         var cur: AccessibilityNodeInfo? = start
         while (cur != null) {
-            if (cur.isScrollable) return cur
-            if (cur === root) return null
-            val parent = runCatching { cur.parent }.getOrNull()
-            cur.recycle()
+            val node = cur
+            if (node.isScrollable) return node
+            if (node === root) return null
+            val parent = runCatching { node.parent }.getOrNull()
+            node.recycle()
             cur = parent
         }
         return null
