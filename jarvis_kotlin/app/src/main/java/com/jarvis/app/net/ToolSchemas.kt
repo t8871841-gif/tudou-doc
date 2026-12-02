@@ -1244,6 +1244,163 @@ object ToolSchemas {
             required = emptyList(),
             props = emptyMap<String, JSONObject>(),
         ),
+        // 第 115 批：FoneClaw 画面与 App、位置导航、网页购物（目录 1:1）。
+        // get_screen_info / tap_node / input_text / screenshot_take 是
+        // Andee 工具的 FoneClaw 名字，method 直接指已有的 screen.*，不另写
+        // 执行器；其余十二个是新方法（见 JarvisDispatcher）。
+        tool(
+            name = "get_screen_info",
+            method = "screen.ui_tree",
+            description = "FoneClaw 名字：读当前屏幕的元素大纲（与 get_screen_element 同一个工具）。每行一个元素，带节点号（例如 e7），点按/输入都用这个号。不要拿它读通知，用 sysinfo 工具。节点号每次调用都变，只用最新一次返回的。",
+            required = emptyList(),
+            props = mapOf(
+                "verbose" to prop("boolean", "Include extra node detail. Default false.", default = false),
+                "with_shot" to prop("boolean", "Include a screenshot alongside the element outline. Default false.", default = false),
+            ),
+        ),
+        tool(
+            name = "tap_node",
+            method = "screen.tap_id",
+            description = "FoneClaw 名字：按节点号点屏幕上的一个元素（与 tap_screen_element 同一个工具）。节点号从最新一次 get_screen_info 的列表里取，形如 e7；列表过期就重读，不要猜号。",
+            required = listOf("nodeId"),
+            props = mapOf(
+                "nodeId" to prop("string", "节点号，形如 \"e7\"，从最新一次 get_screen_info 的列表里取。"),
+            ),
+        ),
+        tool(
+            name = "input_text",
+            method = "screen.type",
+            description = "FoneClaw 名字：往当前应用里一个可见的可编辑框里填文字（与 type_text 同一个工具）。先 get_screen_info 找标了可编辑的节点，把它的节点号传进来；只填字，不提交、不按回车，提交用 submit_input。",
+            required = listOf("text"),
+            props = mapOf(
+                "nodeId" to prop("string", "可编辑框的节点号，形如 \"e7\"。省略时填当前已聚焦的输入框。"),
+                "text" to prop("string", "要填的文字（替换原有内容，不是追加）。"),
+            ),
+        ),
+        tool(
+            name = "screenshot_take",
+            method = "screen.screenshot",
+            description = "FoneClaw 名字：截当前屏幕（与 take_screenshot 同一个工具）。截到的图只给大脑自己看，不进相册。只在确实要看图时用：内容本身就是图片（照片/图表/地图）、或 get_screen_info 返回空列表的自绘页面；找控件、读文字用 get_screen_info，别截图。targetType=app 会先打开指定应用再截；notification_shade 只在明确要截通知栏时用，不要拿它读通知内容。",
+            required = emptyList(),
+            props = mapOf(
+                "targetType" to propEnum("截哪里的屏幕。", listOf("current", "app", "notification_shade")),
+                "targetApp" to prop("string", "targetType=app 时要打开的应用（包名或显示名）。"),
+            ),
+        ),
+        tool(
+            name = "camera_take_photo",
+            method = "camera.take_photo",
+            description = "拍一张新照片：打开系统相机，用户自己按快门，照片存进相册（Pictures/Jarvis），拍好的图会附给模型看。Jarvis 不能悄悄拍照，快门一定是用户按的；镜头 lensFacing 只能尽力请系统相机切（前置/后置），不保证，相机里可能要手动翻一下。不要在 camera_take_photo 后面跟 camera_open_photo，除非用户明确说要看这张照片。",
+            required = emptyList(),
+            props = mapOf(
+                "lensFacing" to propEnum("镜头。默认 auto（相机自己的默认镜头）。", listOf("auto", "front", "back")),
+                "explicitLensSelection" to prop("boolean", "只有用户明确说了前置/自拍/后置时才 true；平时拍一张保持 false。", default = false),
+            ),
+        ),
+        tool(
+            name = "camera_open_photo",
+            method = "camera.open_photo",
+            description = "在相册里打开一张照片看。indexFromLatest 从 1 开始按最新往前数：1 是最新一张，2 是第二新，以此类推。只在用户明确说要看某张照片时用。",
+            required = emptyList(),
+            props = mapOf(
+                "indexFromLatest" to prop("integer", "从最新往前数的第几张，1=最新。默认 1。", default = 1),
+            ),
+        ),
+        tool(
+            name = "screenshot_open",
+            method = "camera.open_screenshot",
+            description = "在相册里打开一张已存的截图看。index 从 1 开始，sortOrder=newest 时 1 是最新一张截图，oldest 时 1 是最旧一张。只在用户明确说要看某张截图时用；要截当前屏幕用 screenshot_take。",
+            required = emptyList(),
+            props = mapOf(
+                "index" to prop("integer", "第几张，1 开始。默认 1。", default = 1),
+                "sortOrder" to propEnum("排序。", listOf("newest", "oldest")),
+            ),
+        ),
+        tool(
+            name = "cross_app_read_screen",
+            method = "screen.cross_app_read",
+            description = "打开一个应用并读它当前屏幕的元素大纲（打开+读屏一步做，不要拆成 launch_app 再 get_screen_info）。只在一次请求里既要打开某应用又要读/找/点里面的控件时用；只打开不读屏用 launch_app。返回的是打开后的元素大纲，节点号用法与 get_screen_info 相同。",
+            required = emptyList(),
+            props = mapOf(
+                "packageName" to prop("string", "应用包名（例如 com.tencent.mm），有包名优先用包名。"),
+                "appName" to prop("string", "应用显示名（例如“微信”），没包名时用。"),
+            ),
+        ),
+        tool(
+            name = "play_store_check_app",
+            method = "app.play_store_check",
+            description = "查一个确切的包名在 Google Play 上有没有上架（只读的联网检查）。用之前先确认包名是对的，不要猜。国内的手机一般打不开 Play，查不到先说网络问题，不要编。",
+            required = listOf("packageName"),
+            props = mapOf(
+                "packageName" to prop("string", "确切的 Android 包名，例如 com.example.app。"),
+            ),
+        ),
+        tool(
+            name = "play_store_install",
+            method = "app.play_store_install",
+            description = "打开 Google Play 里指定包名的应用详情页，点安装，等装完。只在包名确切时用；包名不知道先问用户要，不要拿搜索结果猜。注意：这台魅族手机很可能根本没装 Google Play 商店，没装时工具会如实说装不了；只打开了商店页不等于装好了，没等到装完也会如实说。",
+            required = listOf("packageName"),
+            props = mapOf(
+                "packageName" to prop("string", "确切的 Android 包名。"),
+            ),
+        ),
+        tool(
+            name = "get_installed_map_apps",
+            method = "device.map_apps",
+            description = "查这台手机上装了哪些地图应用（显示名 + 包名），给导航类工具选地图用。只读。",
+            required = emptyList(),
+            props = emptyMap<String, JSONObject>(),
+        ),
+        tool(
+            name = "location_search_nearby_place",
+            method = "map.nearby_search",
+            description = "按当前位置搜附近的地点（例如“肯德基”“加油站”“停车场”），返回候选地点和距离。只在用户明确说要找、核实、选一个地点或导航目的地不明确时用；建日程时用户给的地名直接当 location 用，不要为此调这个工具。返回的是真实查到的地点，不编地址和坐标。",
+            required = listOf("query"),
+            props = mapOf(
+                "query" to prop("string", "要找的地点名。"),
+                "radiusMeters" to prop("integer", "搜多远，米。默认 5000。", default = 5000),
+            ),
+        ),
+        tool(
+            name = "map_navigate",
+            method = "map.navigate",
+            description = "在地图应用里打开去目的地的路线/导航页。优先用高德地图（这台手机上装着）；没装高德时用系统地图（geo:）打开。只按给的参数开路线，不读设备数据。目的地给名字就行，工具自己解析坐标；解析不出来时会在地图里搜名字，点结果再导航。只打开了导航页不等于到了，绝不要说“已到达”。",
+            required = emptyList(),
+            props = mapOf(
+                "destination" to prop("string", "目的地名字（例如“新乡站”）。有经纬度时也可只给经纬度。"),
+                "mode" to propEnum("出行方式。", listOf("driving", "transit", "walking", "cycling")),
+                "latitude" to prop("number", "目的地纬度（有就给，没有就只给名字）。"),
+                "longitude" to prop("number", "目的地经度。"),
+            ),
+        ),
+        tool(
+            name = "web_search",
+            method = "web.search",
+            description = "上网搜相关网页，返回标题、网址和摘要。先走 Bing（国内能打开），不行再走 DuckDuckGo；两个都没返回就如实说搜不到，不要编结果、编网址。",
+            required = listOf("query"),
+            props = mapOf(
+                "query" to prop("string", "搜索词。"),
+            ),
+        ),
+        tool(
+            name = "web_fetch",
+            method = "web.fetch",
+            description = "按网址抓一个网页，返回可读正文（最多 maxChars 字）。只用用户给的或搜索结果里的确切网址，不要换 host、改路径、改参数。这是只读抓取，不是交互式浏览器，JS 渲染的页面可能只能读到空壳，读不到就如实说。",
+            required = listOf("url"),
+            props = mapOf(
+                "url" to prop("string", "完整网址，http(s) 开头。"),
+                "maxChars" to prop("integer", "最多返回多少字正文。默认 8000，上限 20000。", default = 8000),
+            ),
+        ),
+        tool(
+            name = "shopping_compare",
+            method = "web.shopping_compare",
+            description = "给商品比价：上网搜淘宝、京东、拼多多等平台的公开报价，返回比价线索。返回的是搜索快照里的报价，不是实时结算价、库存或优惠价，买之前到商品页再核对。绝不编价格、编商品、编链接。",
+            required = listOf("product"),
+            props = mapOf(
+                "product" to prop("string", "商品名，例如“Pixel 9 手机壳”。"),
+            ),
+        ),
     )
 
     /** Lookup: given a tool name, return the method string the dispatcher routes on. */

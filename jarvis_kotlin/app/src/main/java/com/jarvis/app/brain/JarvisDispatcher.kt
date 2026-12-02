@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
+import com.jarvis.app.command.AppCommands
 import com.jarvis.app.command.BluetoothCommands
 import com.jarvis.app.command.CalendarCommands
 import com.jarvis.app.command.CommunicationCommands
@@ -16,6 +17,7 @@ import com.jarvis.app.command.MailCommands
 import com.jarvis.app.command.MemoCommands
 import com.jarvis.app.command.SystemSettingsCommands
 import com.jarvis.app.command.VolumeCommands
+import com.jarvis.app.command.WebCommands
 import com.jarvis.app.command.WifiCommands
 import com.jarvis.app.device.DeviceActionsController
 import com.jarvis.app.net.ToolSchemas
@@ -38,11 +40,11 @@ import org.json.JSONObject
  *
  * Andee 那边这个口子是 2123 行的 CommandDispatcher（场景、保险库、会议、
  * 机器狗、集市、ChatHistory 折叠、Scheduler 待办全在里面）；Jarvis 不需要
- * 那套——大脑真正调得到的只有工具表里的 99 个手机操作
+ * 那套——大脑真正调得到的只有工具表里的 115 个手机操作
  * （ToolSchemas.all()，第 110 批从 29 个加到 33 个，第 112 批加备忘录
  * 六个到 39 个，第 113 批加邮件六个、日历七个到 52 个，第 114 批加设备
- * 控制四十七个到 99 个），把那 2123 行搬过来等于把半个 Andee 也搬过来，
- * 所以这里只留路由表。手本身（ScreenController / DeviceActionsController）
+ * 控制四十七个到 99 个，第 115 批加画面/位置/购物十六个到 115 个），把那
+ * 2123 行搬过来等于把半个 Andee 也搬过来，所以这里只留路由表。手本身（ScreenController / DeviceActionsController）
  * 是 Andee 原版，一行没改。
  *
  * 带图的四件（ui_tree / wait / screenshot / look_region）直接调
@@ -115,7 +117,36 @@ class JarvisDispatcher(
                     controller.dumpUiTree(verbose = false, withShot = true)
                 }
             }
-            "screen.screenshot" -> controller.screenshot()
+            "screen.screenshot" -> {
+                when (args.optString("targetType", "current")) {
+                    // 第 115 批：FoneClaw screenshot_take——targetType=app
+                    // 先打开应用再截，notification_shade 拉下通知栏再截；
+                    // 默认 current 直接截（老工具 take_screenshot 不传参）。
+                    "app" -> {
+                        val target = args.optString("targetApp")
+                        if (target.isEmpty()) {
+                            "screenshot_take 的 targetType=app 要 targetApp（包名或应用名）"
+                        } else {
+                            val launched = deviceActions.launchApp(
+                                pkg = target.takeIf { it.contains(".") },
+                                label = target.takeIf { !it.contains(".") },
+                            )
+                            if (launched.has("error")) {
+                                "打开应用失败：${launched.optString("error")}"
+                            } else {
+                                Thread.sleep(1500)
+                                controller.screenshot()
+                            }
+                        }
+                    }
+                    "notification_shade" -> {
+                        controller.globalAction("notifications")
+                        Thread.sleep(1200)
+                        controller.screenshot()
+                    }
+                    else -> controller.screenshot()
+                }
+            }
             "screen.look_region" -> {
                 val cell = args.optString("cell").ifEmpty { null }
                 when {
@@ -138,7 +169,9 @@ class JarvisDispatcher(
                 part = args.optString("part").ifBlank { null },
             )
             "screen.tap_id" -> {
-                val eid = args.optString("eid")
+                // 第 115 批：FoneClaw tap_node 传 nodeId，Andee 工具传 eid，
+                // 两个名字都接（schema 里各工具只声明自己那个）。
+                val eid = args.optString("eid").ifEmpty { args.optString("nodeId") }
                 require(eid.isNotEmpty()) { "screen.tap_id requires string eid (e.g. \"e7\", from get_screen_element's element list)" }
                 controller.tapByEid(eid)
             }
@@ -170,7 +203,10 @@ class JarvisDispatcher(
             }
             "screen.type" -> {
                 val text = args.optString("text")
-                val id = args.optString("id").ifEmpty { null }
+                // 第 115 批：FoneClaw input_text 传 nodeId，Andee 工具传 id
+                // （老 schema 没声明 id，沿用它的做法：空就填已聚焦的框）。
+                val id = args.optString("id").ifEmpty { args.optString("nodeId") }
+                    .ifEmpty { null }
                 controller.typeText(text, id)
             }
             "screen.submit_input" -> controller.submitInput(args.optString("id").ifEmpty { null })
@@ -639,6 +675,67 @@ class JarvisDispatcher(
                 enabled = args.optBoolean("enabled", false),
             )
             "device.wifi.status" -> WifiCommands.wifiStatus(ctx)
+            // 第 115 批：FoneClaw 画面与 App、位置导航、网页购物。
+            // 画面类四个（get_screen_info / tap_node / input_text /
+            // screenshot_take）是 Andee 工具的 FoneClaw 名字，method 直接
+            // 指已有的 screen.*，上面三处只补了参数别名，这里不用新路由。
+            "screen.cross_app_read" -> {
+                val launched = deviceActions.launchApp(
+                    pkg = args.optString("packageName").ifEmpty { null },
+                    label = args.optString("appName").ifEmpty { null },
+                )
+                if (launched.has("error")) {
+                    "打开应用失败：${launched.optString("error")}"
+                } else {
+                    Thread.sleep(1500)
+                    controller.dumpUiTree(verbose = false, withShot = false)
+                }
+            }
+            "camera.take_photo" -> AppCommands.takePhoto(
+                ctx,
+                lensFacing = args.optString("lensFacing", "auto"),
+                explicitLensSelection = args.optBoolean("explicitLensSelection", false),
+            )
+            "camera.open_photo" -> AppCommands.openPhoto(
+                ctx,
+                indexFromLatest = args.optInt("indexFromLatest", 1),
+            )
+            "camera.open_screenshot" -> AppCommands.openScreenshot(
+                ctx,
+                index = args.optInt("index", 1),
+                sortOrder = args.optString("sortOrder", "newest"),
+            )
+            "app.play_store_check" -> AppCommands.playStoreCheck(
+                ctx,
+                packageName = args.optString("packageName"),
+            )
+            "app.play_store_install" -> AppCommands.playStoreInstall(
+                ctx,
+                packageName = args.optString("packageName"),
+                controller = controller,
+            )
+            "device.map_apps" -> AppCommands.listMapApps(ctx)
+            "map.nearby_search" -> AppCommands.searchNearbyPlace(
+                ctx,
+                query = args.optString("query"),
+                radiusMeters = args.optInt("radiusMeters", 5000),
+                controller = controller,
+            )
+            "map.navigate" -> AppCommands.navigate(
+                ctx,
+                destination = args.optString("destination"),
+                mode = args.optString("mode", "driving"),
+                latitude = args.optDouble("latitude", Double.NaN).takeIf { !it.isNaN() },
+                longitude = args.optDouble("longitude", Double.NaN).takeIf { !it.isNaN() },
+            )
+            "web.search" -> WebCommands.searchWeb(query = args.optString("query"))
+            "web.fetch" -> WebCommands.fetchPage(
+                url = args.optString("url"),
+                maxChars = args.optInt("maxChars", 8000),
+            )
+            "web.shopping_compare" -> WebCommands.compareShopping(
+                product = args.optString("product"),
+            )
             // Jarvis 里没有对应的执行器：如实报不支持，让模型换路线，不要假装做了。
             "device.steps" ->
                 "$method 在 Jarvis 里暂不支持（没有对应的执行器），换一条路线做这件事"

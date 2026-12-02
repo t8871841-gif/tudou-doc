@@ -3613,6 +3613,15 @@ class MainActivity : Activity() {
                 6208,
             )
         })
+        // 第 115 批：相册权限（打开照片、截图要用；API 33+ 是
+        // READ_MEDIA_IMAGES，32 及以下是 READ_EXTERNAL_STORAGE）。
+        root.addView(btn("申请相册权限（打开照片、截图要用）") {
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                requestPermissions(arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES), 6209)
+            } else {
+                requestPermissions(arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE), 6209)
+            }
+        })
         root.addView(btn("启动常驻服务") { startKeepAlive(manual = true) })
         root.addView(orbRow)
         root.addView(orbAutoHideRow)
@@ -5162,6 +5171,11 @@ class MainActivity : Activity() {
                     else -> "没给定位权限，扫 Wi-Fi、扫蓝牙用不了"
                 }
             )
+        }
+        // 第 115 批：6209——相册（READ_MEDIA_IMAGES / READ_EXTERNAL_STORAGE）。
+        if (requestCode == 6209) {
+            val ok = grantResults.getOrNull(0) == PackageManager.PERMISSION_GRANTED
+            toast(if (ok) "相册权限已给，打开照片、截图能用了" else "没给相册权限，打开照片、截图用不了")
         }
         if (showingSettings) refresh()
     }

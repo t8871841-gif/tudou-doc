@@ -1078,6 +1078,18 @@ class LocalBrain(
         "device.wifi.forget" -> "忘掉 Wi-Fi"
         "device.wifi.configured" -> "查已保存网络"
         "device.wifi.set_enabled" -> "开关 Wi-Fi"
+        "camera.take_photo" -> "拍照"
+        "camera.open_photo" -> "打开照片"
+        "camera.open_screenshot" -> "打开截图"
+        "screen.cross_app_read" -> "打开并读屏幕"
+        "app.play_store_check" -> "查应用商店"
+        "app.play_store_install" -> "装应用"
+        "device.map_apps" -> "查地图应用"
+        "map.navigate" -> "导航"
+        "map.nearby_search" -> "搜附近地点"
+        "web.search" -> "搜网页"
+        "web.fetch" -> "抓网页"
+        "web.shopping_compare" -> "比价"
         else -> method
     }
 

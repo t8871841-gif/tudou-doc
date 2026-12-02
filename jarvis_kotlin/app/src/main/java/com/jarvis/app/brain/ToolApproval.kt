@@ -23,7 +23,7 @@ import com.jarvis.app.net.ToolSchemas
  * 存法：JarvisPrefs 里每工具一个 key（approval_<method>），值
  * "auto"/"ask"/"deny"；没存 = 按风险默认。清掉就是恢复默认。
  *
- * [RISK] 是 99 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
+ * [RISK] 是 115 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
  * Andee 独有的工具按同一套定义分级（只读无副作用=LOW；读隐私数据=
  * SENSITIVE_READ；改本机状态=DEVICE_CONTROL；对外生效=EXTERNAL_EFFECT；
  * 删数据=DESTRUCTIVE）。新工具加进 ToolSchemas 必须先补这一行；
@@ -67,6 +67,14 @@ object ToolApproval {
         "device.permission_status" to Risk.LOW,
         "device.settings.status" to Risk.LOW,
         "device.volume.status" to Risk.LOW,
+        // 第 115 批：画面/位置/购物——打开并读屏、查 Play、查地图应用、
+        // 网页搜索/抓取/比价是只读、无副作用（目录原话都是 LOW）。
+        "screen.cross_app_read" to Risk.LOW,
+        "app.play_store_check" to Risk.LOW,
+        "device.map_apps" to Risk.LOW,
+        "web.search" to Risk.LOW,
+        "web.fetch" to Risk.LOW,
+        "web.shopping_compare" to Risk.LOW,
         // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
         "screen.screenshot" to Risk.SENSITIVE_READ,
         "device.apps" to Risk.SENSITIVE_READ,
@@ -95,6 +103,12 @@ object ToolApproval {
         "device.wifi.configured" to Risk.SENSITIVE_READ,
         "device.wifi.scan" to Risk.SENSITIVE_READ,
         "device.wifi.status" to Risk.SENSITIVE_READ,
+        // 第 115 批：拍照、打开照片/截图、搜附近地点是读隐私数据
+        // （目录原话都是 SENSITIVE_READ）。
+        "camera.take_photo" to Risk.SENSITIVE_READ,
+        "camera.open_photo" to Risk.SENSITIVE_READ,
+        "camera.open_screenshot" to Risk.SENSITIVE_READ,
+        "map.nearby_search" to Risk.SENSITIVE_READ,
         // DEVICE_CONTROL：改本机状态——FoneClaw 目录里都是 Require approval。
         "screen.type" to Risk.DEVICE_CONTROL,
         "screen.global" to Risk.DEVICE_CONTROL,
@@ -153,6 +167,9 @@ object ToolApproval {
         "device.contacts.create" to Risk.EXTERNAL_EFFECT,
         // 第 113 批：发邮件是对外生效。
         "mail.send" to Risk.EXTERNAL_EFFECT,
+        // 第 115 批：装应用、开导航是对外生效（目录原话）。
+        "app.play_store_install" to Risk.EXTERNAL_EFFECT,
+        "map.navigate" to Risk.EXTERNAL_EFFECT,
         // DESTRUCTIVE：删数据——第 112 批之前 Jarvis 没有这类工具。
         // 第 112 批：备忘录删除（软删除也是删）是第一个 DESTRUCTIVE。
         "memo.delete" to Risk.DESTRUCTIVE,
@@ -217,10 +234,14 @@ object ToolApproval {
     fun entries(): List<Entry> {
         val all = ToolSchemas.all()
         val list = ArrayList<Entry>()
+        // 第 115 批：同 method 有两个名字时（FoneClaw 别名，如 get_screen_info 与
+        // get_screen_element 共用 screen.ui_tree）只留第一行——审批页按 method
+        // 存档位，重名行不仅多余，点按后第一行的档位文字还不会刷新。
+        val seen = HashSet<String>()
         for (i in 0 until all.length()) {
             val t = all.optJSONObject(i) ?: continue
             val method = t.optString("method")
-            if (method.isEmpty()) continue
+            if (method.isEmpty() || !seen.add(method)) continue
             list.add(Entry(t.optString("name"), method, riskOf(method)))
         }
         val order = Risk.values().toList()
