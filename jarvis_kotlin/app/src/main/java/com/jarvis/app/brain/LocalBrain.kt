@@ -1113,6 +1113,10 @@ class LocalBrain(
         "skill.proposals_list" -> "查技能提案"
         "plugin.search" -> "搜插件"
         "plugin.request_install" -> "提插件安装提案"
+        "sysinfo.query" -> "查系统信息"
+        "sysinfo.thread" -> "读系统信息会话"
+        "sysinfo.mark_reviewed" -> "标系统信息已读"
+        "sysinfo.delete" -> "删系统信息缓存"
         else -> method
     }
 

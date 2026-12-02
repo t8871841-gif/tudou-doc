@@ -410,6 +410,21 @@ object JarvisPrefs {
         p(ctx).edit().putBoolean(KEY_CONTINUOUS_CHAT, on).apply()
     }
 
+    // ---------- 第 117 批：系统信息缓存最后同步时间与缺路记录 ----------
+    private const val KEY_SYSINFO_LAST_HARVEST = "sysinfo_last_harvest_ms"
+    private const val KEY_SYSINFO_LAST_HARVEST_NOTE = "sysinfo_last_harvest_note"
+
+    fun getSysinfoLastHarvest(ctx: Context): Long = p(ctx).getLong(KEY_SYSINFO_LAST_HARVEST, 0L)
+    fun setSysinfoLastHarvest(ctx: Context, ms: Long) {
+        p(ctx).edit().putLong(KEY_SYSINFO_LAST_HARVEST, ms).apply()
+    }
+
+    /** 上次采集时缺了哪路（空字符串 = 全采到了），查询结果头里明说。 */
+    fun getSysinfoLastHarvestNote(ctx: Context): String = p(ctx).getString(KEY_SYSINFO_LAST_HARVEST_NOTE, null).orEmpty()
+    fun setSysinfoLastHarvestNote(ctx: Context, note: String) {
+        p(ctx).edit().putString(KEY_SYSINFO_LAST_HARVEST_NOTE, note).apply()
+    }
+
     // ---------- 彻底融合第 1 步：竖屏舞台背景图（图库自选） ----------
     // 存图库 URI 字符串；空 = 用内置默认静帧。URI 拿的是持久授权
     // （takePersistableUriPermission），重启后还在；授权丢了就回默认图

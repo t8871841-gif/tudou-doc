@@ -17,6 +17,7 @@ import com.jarvis.app.command.MailCommands
 import com.jarvis.app.command.MemoCommands
 import com.jarvis.app.command.PluginCommands
 import com.jarvis.app.command.SkillCommands
+import com.jarvis.app.command.SysinfoCommands
 import com.jarvis.app.command.SystemSettingsCommands
 import com.jarvis.app.command.TaskCommands
 import com.jarvis.app.command.VolumeCommands
@@ -44,11 +45,12 @@ import org.json.JSONObject
  *
  * Andee 那边这个口子是 2123 行的 CommandDispatcher（场景、保险库、会议、
  * 机器狗、集市、ChatHistory 折叠、Scheduler 待办全在里面）；Jarvis 不需要
- * 那套——大脑真正调得到的只有工具表里的 138 个手机操作
+ * 那套——大脑真正调得到的只有工具表里的 142 个手机操作
  * （ToolSchemas.all()，第 110 批从 29 个加到 33 个，第 112 批加备忘录
  * 六个到 39 个，第 113 批加邮件六个、日历七个到 52 个，第 114 批加设备
  * 控制四十七个到 99 个，第 115 批加画面/位置/购物十六个到 115 个，
- * 第 116 批加任务/工作流/快捷方式/技能/插件二十三个到 138 个），把那
+ * 第 116 批加任务/工作流/快捷方式/技能/插件二十三个到 138 个，
+ * 第 117 批加系统信息四个到 142 个），把那
  * 2123 行搬过来等于把半个 Andee 也搬过来，所以这里只留路由表。手本身（ScreenController / DeviceActionsController）
  * 是 Andee 原版，一行没改。
  *
@@ -843,6 +845,34 @@ class JarvisDispatcher(
             "plugin.request_install" -> PluginCommands.requestInstall(
                 ctx,
                 pluginName = args.optString("pluginName"),
+            )
+            // 第 117 批：FoneClaw 系统信息（本地缓存查询）。只读缓存，不扫 live 源。
+            "sysinfo.query" -> SysinfoCommands.querySysinfo(
+                ctx,
+                sourceType = args.optString("sourceType", "all"),
+                keyword = args.optString("keyword"),
+                startLocalDateTime = args.optString("startLocalDateTime"),
+                endLocalDateTime = args.optString("endLocalDateTime"),
+                limit = args.optInt("limit", 20),
+            )
+            "sysinfo.thread" -> SysinfoCommands.loadThread(
+                ctx,
+                threadKey = args.optString("threadKey"),
+                limit = args.optInt("limit", 50),
+            )
+            "sysinfo.mark_reviewed" -> SysinfoCommands.markReviewed(
+                ctx,
+                eventIds = args.optJSONArray("eventIds"),
+                eventIdsRaw = args.optString("eventIds"),
+                threadKey = args.optString("threadKey"),
+            )
+            "sysinfo.delete" -> SysinfoCommands.deleteSysinfo(
+                ctx,
+                threadKey = args.optString("threadKey"),
+                sourceType = args.optString("sourceType"),
+                keyword = args.optString("keyword"),
+                beforeLocalDateTime = args.optString("beforeLocalDateTime"),
+                deleteAll = args.optBoolean("deleteAll", false),
             )
             // Jarvis 里没有对应的执行器：如实报不支持，让模型换路线，不要假装做了。
             "device.steps" ->

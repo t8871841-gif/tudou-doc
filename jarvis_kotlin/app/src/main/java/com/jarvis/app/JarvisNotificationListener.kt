@@ -61,5 +61,10 @@ class JarvisNotificationListener : NotificationListenerService() {
         buf.add(m)
         if (announceOn) sink?.invoke(m)
         while (buf.size > 60) buf.removeAt(0)
+        // 第 117 批：通知同时写进系统信息缓存（sysinfo_query 的源）。内存缓存
+        // 不动；落盘是后台协程、失败就丢，不影响播报。
+        com.jarvis.app.command.SysinfoCollector.recordNotification(
+            this, sbn.packageName, label, title, text, sbn.postTime,
+        )
     }
 }

@@ -7,10 +7,11 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [MemoryItem::class, MemoItem::class], version = 3, exportSchema = false)
+@Database(entities = [MemoryItem::class, MemoItem::class, SysinfoEvent::class], version = 4, exportSchema = false)
 abstract class MemoryDatabase : RoomDatabase() {
     abstract fun memoryDao(): MemoryDao
     abstract fun memoDao(): MemoDao
+    abstract fun sysinfoDao(): SysinfoDao
 
     companion object {
         @Volatile
@@ -48,6 +49,34 @@ abstract class MemoryDatabase : RoomDatabase() {
             }
         }
 
+        // 第 117 批·迁移 3→4：新增 jarvis_sysinfo 表（系统信息缓存）。纯加表，
+        // 不动旧数据；建表语句须与 SysinfoEvent 逐字对应（列名/类型/NOT NULL/
+        // 主键自增），唯一索引名须是 Room 的默认命名 index_jarvis_sysinfo_sourceRef，
+        // 否则打开数据库校验表结构时报迁移未正确处理而崩溃。
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `jarvis_sysinfo` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`threadKey` TEXT NOT NULL, " +
+                        "`sourceType` TEXT NOT NULL, " +
+                        "`sourceRef` TEXT NOT NULL, " +
+                        "`title` TEXT NOT NULL, " +
+                        "`preview` TEXT NOT NULL, " +
+                        "`body` TEXT NOT NULL, " +
+                        "`appName` TEXT NOT NULL, " +
+                        "`pkg` TEXT NOT NULL, " +
+                        "`occurredAt` INTEGER NOT NULL, " +
+                        "`reviewed` INTEGER NOT NULL, " +
+                        "`createdAt` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_jarvis_sysinfo_sourceRef` " +
+                        "ON `jarvis_sysinfo` (`sourceRef`)"
+                )
+            }
+        }
+
         fun getDatabase(context: Context): MemoryDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -55,7 +84,7 @@ abstract class MemoryDatabase : RoomDatabase() {
                     MemoryDatabase::class.java,
                     "jarvis_memory.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                 INSTANCE = instance
                 instance

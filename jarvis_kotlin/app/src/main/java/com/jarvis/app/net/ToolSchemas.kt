@@ -1624,6 +1624,55 @@ object ToolSchemas {
                 "pluginName" to prop("string", "插件名（如 foneclaw:file-manager）、包名或显示名。"),
             ),
         ),
+        // 第 117 批：FoneClaw 系统信息（目录 1:1）。只读本地缓存（通知监听器
+        // 随到随存 + 短信/通话/日程近 7 天的采集），从不扫 live 系统源、不开
+        // 系统面板。邮件没进缓存（走 live mail_list），无障碍输入没采。
+        tool(
+            name = "sysinfo_query",
+            method = "sysinfo.query",
+            description = "查本地已采集的系统信息会话（通知 / 短信 / 通话 / 日程），按来源、时间窗或关键词。只读缓存：缓存超过 6 小时没同步时先采一轮再查；采集可能不全、记录可能不是最新，查到的行带 threadKey，可与 live 工具的结果去重。返回会话摘要，不贴全文；全文用 sysinfo_thread 读。",
+            required = emptyList(),
+            props = mapOf(
+                "sourceType" to propEnum("只查哪路：all、notification、sms、call、calendar。默认 all。", listOf("all", "notification", "sms", "call", "calendar")),
+                "keyword" to prop("string", "关键词（标题/摘要/正文里含它才算）。"),
+                "startLocalDateTime" to prop("string", "时间窗开始，yyyy-MM-dd HH:mm 本机时区；不传不限。"),
+                "endLocalDateTime" to prop("string", "时间窗结束，yyyy-MM-dd HH:mm 本机时区；不传不限。"),
+                "limit" to prop("integer", "最多返回几个会话。默认 20。", default = 20),
+            ),
+        ),
+        tool(
+            name = "sysinfo_thread",
+            method = "sysinfo.thread",
+            description = "读一个系统信息会话的全部事件（全文），最新在前。threadKey 是 sysinfo_query 结果里的 [方括号]。",
+            required = listOf("threadKey"),
+            props = mapOf(
+                "threadKey" to prop("string", "会话键，如 notification:com.tencent.mm、sms:12、call:13812345678、calendar:42。"),
+                "limit" to prop("integer", "最多返回几条事件。默认 50。", default = 50),
+            ),
+        ),
+        tool(
+            name = "sysinfo_mark_reviewed",
+            method = "sysinfo.mark_reviewed",
+            description = "把系统信息事件标为已读。eventIds 是事件 id 列表（JSON 数组或逗号分隔），threadKey 是整会话标已读；二选一，至少给一个。",
+            required = emptyList(),
+            props = mapOf(
+                "eventIds" to prop("array", "事件 id 列表，如 [1, 2, 3]。"),
+                "threadKey" to prop("string", "会话键，整会话标已读。"),
+            ),
+        ),
+        tool(
+            name = "sysinfo_delete",
+            method = "sysinfo.delete",
+            description = "删本地系统信息缓存。至少给一个过滤（threadKey / sourceType / keyword / beforeLocalDateTime），多个过滤是 AND；或传 deleteAll=true 删全表。只删缓存，原始通知、短信、通话记录、日历一个都不动。",
+            required = emptyList(),
+            props = mapOf(
+                "threadKey" to prop("string", "只删这个会话。"),
+                "sourceType" to propEnum("只删这一路。", listOf("notification", "sms", "call", "calendar")),
+                "keyword" to prop("string", "只删标题/摘要/正文里含这个词的。"),
+                "beforeLocalDateTime" to prop("string", "只删这个时间之前的，yyyy-MM-dd HH:mm 本机时区。"),
+                "deleteAll" to prop("boolean", "true = 删全表（不要任何过滤）。默认 false。"),
+            ),
+        ),
     )
 
     /** Lookup: given a tool name, return the method string the dispatcher routes on. */

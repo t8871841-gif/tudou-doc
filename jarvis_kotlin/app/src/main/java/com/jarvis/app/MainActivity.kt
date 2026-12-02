@@ -441,6 +441,11 @@ class MainActivity : Activity() {
         handleAssistIntent(intent)
         // 批二：常驻与否现在是"设置里记住的选择"，不再是每次开 App 都无条件偷偷启动。
         if (JarvisPrefs.isKeepAliveEnabled(this)) startKeepAlive(manual = false)
+        // 第 117 批：App 启动时把系统信息缓存热一轮（短信/通话/日程，近 7 天），
+        // 后台线程跑、失败不吭声；通知是监听器随到随存的，不走这里。
+        Thread {
+            runCatching { com.jarvis.app.command.SysinfoCollector.harvestIfStale(this) }
+        }.start()
     }
 
     /** S28：只保存面板/输入行开关。对话记录在 ChatHistory 单例里落盘，不走 Bundle、不另开存储。 */

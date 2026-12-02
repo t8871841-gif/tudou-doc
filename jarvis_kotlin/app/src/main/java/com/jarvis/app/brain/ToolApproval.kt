@@ -23,7 +23,7 @@ import com.jarvis.app.net.ToolSchemas
  * 存法：JarvisPrefs 里每工具一个 key（approval_<method>），值
  * "auto"/"ask"/"deny"；没存 = 按风险默认。清掉就是恢复默认。
  *
- * [RISK] 是 138 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
+ * [RISK] 是 142 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
  * Andee 独有的工具按同一套定义分级（只读无副作用=LOW；读隐私数据=
  * SENSITIVE_READ；改本机状态=DEVICE_CONTROL；对外生效=EXTERNAL_EFFECT；
  * 删数据=DESTRUCTIVE）。新工具加进 ToolSchemas 必须先补这一行；
@@ -83,6 +83,9 @@ object ToolApproval {
         "skill.preview_import" to Risk.LOW,
         "plugin.search" to Risk.LOW,
         // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
+        // 第 117 批：系统信息查询与读会话（目录原话）。
+        "sysinfo.query" to Risk.SENSITIVE_READ,
+        "sysinfo.thread" to Risk.SENSITIVE_READ,
         "screen.screenshot" to Risk.SENSITIVE_READ,
         "device.apps" to Risk.SENSITIVE_READ,
         "device.location" to Risk.SENSITIVE_READ,
@@ -184,6 +187,8 @@ object ToolApproval {
         "skill.rollback" to Risk.DEVICE_CONTROL,
         "skill.save_draft" to Risk.DEVICE_CONTROL,
         "skill.proposals_accept" to Risk.DEVICE_CONTROL,
+        // 第 117 批：系统信息标已读（目录原话：DEVICE_CONTROL）。
+        "sysinfo.mark_reviewed" to Risk.DEVICE_CONTROL,
         // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
         "screen.submit_input" to Risk.EXTERNAL_EFFECT,
         "device.dial" to Risk.EXTERNAL_EFFECT,
@@ -208,6 +213,8 @@ object ToolApproval {
         "workflow.delete" to Risk.DESTRUCTIVE,
         "skill.remove" to Risk.DESTRUCTIVE,
         "skill.proposals_reject" to Risk.DESTRUCTIVE,
+        // 第 117 批：删系统信息缓存（目录原话：DESTRUCTIVE；只删缓存，不动原件）。
+        "sysinfo.delete" to Risk.DESTRUCTIVE,
     )
 
     fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ
