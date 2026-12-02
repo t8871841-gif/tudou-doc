@@ -1,5 +1,6 @@
 package com.jarvis.app.command
 
+import android.app.ActivityManager
 import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
@@ -18,12 +19,14 @@ import android.os.Build
 import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.StatFs
 import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.jarvis.app.AuditLog
 import com.jarvis.app.JarvisAccessibilityService
 import java.util.Locale
+import org.json.JSONObject
 
 /**
  * 批十三新增：系统功能指令层——手电筒、截屏、锁屏这类是手机的系统功能，不是带图标的
@@ -426,6 +429,102 @@ object DeviceCommands {
             null
         }
     }
+
+    // ---------- 第 110 批：FoneClaw 设备状态工具 ----------
+    // device_facts 里已有 RAM/存储数值、batteryInfo 有电量、networkType 有
+    // 网络——这五个工具是把现成数值拆成独立工具 + 补缺的字段（省电模式、
+    // 插电方式、lowMemory、validated/metered），不各写一套读数逻辑。
+
+    private fun gb1(bytes: Long): Double = (bytes / 1073741824.0 * 10).let { Math.round(it) / 10.0 }
+
+    /** 电量快照：百分比 / 是否充电 / 插电方式（none/usb/ac/wireless）/ 省电模式。 */
+    fun batteryStatus(ctx: Context): JSONObject {
+        val out = JSONObject()
+        val info = batteryInfo(ctx)
+        if (info == null) return out.put("error", "电量读不到")
+        val (pct, charging) = info
+        val plugged = try {
+            val intent = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            when (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) {
+                BatteryManager.BATTERY_PLUGGED_USB -> "usb"
+                BatteryManager.BATTERY_PLUGGED_AC -> "ac"
+                BatteryManager.BATTERY_PLUGGED_WIRELESS -> "wireless"
+                else -> "none"
+            }
+        } catch (_: Exception) {
+            "none"
+        }
+        val powerSave = try {
+            (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isPowerSaveMode
+        } catch (_: Exception) {
+            false
+        }
+        return out
+            .put("percent", pct)
+            .put("charging", charging)
+            .put("plugged", plugged)
+            .put("power_save", powerSave)
+    }
+
+    /** 网络快照：在线与否 / 传输类型 / 是否通过连通性验证 / 是否按流量计费。 */
+    fun networkStatus(ctx: Context): JSONObject {
+        val out = JSONObject()
+        return try {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            if (caps == null) {
+                out.put("online", false).put("type", "none").put("validated", false).put("metered", false)
+            } else {
+                val type = when {
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+                    caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+                    else -> "other"
+                }
+                out.put("online", true)
+                    .put("type", type)
+                    .put("validated", caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                    .put("metered", cm.isActiveNetworkMetered)
+            }
+        } catch (_: Exception) {
+            out.put("online", false).put("type", "unknown").put("validated", false).put("metered", false)
+        }
+    }
+
+    /** 内存快照：总量 / 可用 / 低内存阈值 / 是否已低内存（ActivityManager.MemoryInfo）。 */
+    fun memoryStatus(ctx: Context): JSONObject {
+        val out = JSONObject()
+        return try {
+            val am = ctx.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            out.put("total_gb", gb1(mem.totalMem))
+                .put("avail_gb", gb1(mem.availMem))
+                .put("threshold_gb", gb1(mem.threshold))
+                .put("low_memory", mem.lowMemory)
+        } catch (_: Exception) {
+            out.put("error", "内存读不到")
+        }
+    }
+
+    /** 存储快照：总量 / 可用（StatFs，不扫描文件、不删文件）。 */
+    fun storageStatus(ctx: Context): JSONObject {
+        val out = JSONObject()
+        return try {
+            val stat = StatFs(Environment.getDataDirectory().path)
+            out.put("total_gb", gb1(stat.totalBytes))
+                .put("avail_gb", gb1(stat.availableBytes))
+        } catch (_: Exception) {
+            out.put("error", "存储读不到")
+        }
+    }
+
+    /** 设备健康快照：{memory, storage, battery, network} 四块拼成一张表。 */
+    fun healthCheck(ctx: Context): JSONObject =
+        JSONObject()
+            .put("memory", memoryStatus(ctx))
+            .put("storage", storageStatus(ctx))
+            .put("battery", batteryStatus(ctx))
+            .put("network", networkStatus(ctx))
 
     /** 电量：粘性广播 ACTION_BATTERY_CHANGED，不用注册接收器、不用权限。 */
     private fun reportBattery(ctx: Context, speak: (String) -> Unit) {

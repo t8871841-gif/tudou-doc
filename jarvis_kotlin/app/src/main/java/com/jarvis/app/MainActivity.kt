@@ -3200,6 +3200,17 @@ class MainActivity : Activity() {
         root.addView(btn("申请通讯录权限（「打电话给…」指令要用）") {
             requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 6201)
         })
+        // 第 110 批：短信工具（sms_list / send_sms）与新建联系人（contacts_create）
+        // 的运行时权限，走同一套自检页申请入口。
+        root.addView(btn("申请短信权限（读短信、发短信要用）") {
+            requestPermissions(arrayOf(android.Manifest.permission.READ_SMS, android.Manifest.permission.SEND_SMS), 6202)
+        })
+        root.addView(btn("申请通话记录权限（查未接来电要用）") {
+            requestPermissions(arrayOf(android.Manifest.permission.READ_CALL_LOG), 6203)
+        })
+        root.addView(btn("申请写通讯录权限（新建联系人要用）") {
+            requestPermissions(arrayOf(android.Manifest.permission.WRITE_CONTACTS), 6204)
+        })
         root.addView(btn("启动常驻服务") { startKeepAlive(manual = true) })
         root.addView(orbRow)
         root.addView(orbAutoHideRow)
@@ -4665,6 +4676,32 @@ class MainActivity : Activity() {
             toast(
                 if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) "通讯录权限已给，「打电话给…」能用了"
                 else "没给通讯录权限，「打电话给…」用不了"
+            )
+        }
+        // 第 110 批：新申请的三个权限码，回报与 6201 同款。6202 一次申请
+        // 两个权限（读短信 + 发短信），按位回报，不能只看第一个就说全给了。
+        if (requestCode == 6202) {
+            val readOk = grantResults.getOrNull(0) == PackageManager.PERMISSION_GRANTED
+            val sendOk = grantResults.getOrNull(1) == PackageManager.PERMISSION_GRANTED
+            toast(
+                when {
+                    readOk && sendOk -> "短信权限已给，读短信、发短信能用了"
+                    readOk -> "读短信权限已给，发短信权限没给，发短信用不了"
+                    sendOk -> "发短信权限已给，读短信权限没给，读短信用不了"
+                    else -> "没给短信权限，读短信、发短信用不了"
+                }
+            )
+        }
+        if (requestCode == 6203) {
+            toast(
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) "通话记录权限已给，查未接来电能用了"
+                else "没给通话记录权限，查未接来电用不了"
+            )
+        }
+        if (requestCode == 6204) {
+            toast(
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) "写通讯录权限已给，新建联系人能用了"
+                else "没给写通讯录权限，新建联系人用不了"
             )
         }
         if (showingSettings) refresh()

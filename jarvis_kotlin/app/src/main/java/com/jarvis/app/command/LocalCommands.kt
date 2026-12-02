@@ -332,8 +332,11 @@ object LocalCommands {
      * 修复（复核发现）：原来按"行"去重，同一个人有住宅/工作/手机好几个号码会出现好几条，
      * 永远拿 ContactsProvider 吐出来的第一条（不一定是手机号）；现在按 CONTACT_ID 分组、
      * 组内优先手机号，真正按"人"去重，而不是按"号码行"去重。
+     * 第 110 批：按号码也能查——query 里含 4 位以上数字时，把号码去掉空格/横杠后
+     * 含这串数字的联系人也算命中（号码在库里常带空格，直接 SQL LIKE 命中不了）。
      */
     internal fun queryContacts(ctx: Context, name: String): List<ContactHit> {
+        val digits = name.filter { it.isDigit() }
         val byContact = LinkedHashMap<String, MutableList<Triple<String, String, Int>>>() // id -> [(display, number, type)]
         try {
             ctx.contentResolver.query(
@@ -344,8 +347,8 @@ object LocalCommands {
                     ContactsContract.CommonDataKinds.Phone.NUMBER,
                     ContactsContract.CommonDataKinds.Phone.TYPE
                 ),
-                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
-                arrayOf("%$name%"),
+                null,
+                null,
                 null
             )?.use { c ->
                 val ii = c.getColumnIndex(ContactsContract.CommonDataKinds.Phone.CONTACT_ID)
@@ -358,6 +361,9 @@ object LocalCommands {
                     val n = c.getString(pi)?.replace(" ", "")?.replace("-", "")?.trim().orEmpty()
                     val ty = if (ti >= 0) c.getInt(ti) else -1
                     if (id.isEmpty() || d.isEmpty() || n.isEmpty()) continue
+                    val hitName = name.isEmpty() || d.contains(name, ignoreCase = true)
+                    val hitNumber = digits.length >= 4 && n.filter { it.isDigit() }.contains(digits)
+                    if (!hitName && !hitNumber) continue
                     byContact.getOrPut(id) { mutableListOf() }.add(Triple(d, n, ty))
                 }
             }

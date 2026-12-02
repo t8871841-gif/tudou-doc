@@ -8,7 +8,7 @@ import com.jarvis.app.JarvisPrefs
  *
  * - 简单任务（单应用、查状态、调设置、打电话）→ GLM（glm-4v-plus；autoglm-phone 不发工具调用，2026-11-14 改）；
  * - 跨应用多步骤（找人/发消息、钱/账单、导航、多步骤、两个以上应用）→ DeepSeek
- *   （原生工具调用 + search_contacts + send_chat_message）。
+ *   （原生工具调用 + contacts_list + send_chat_message）。
  * - 打电话先判：以前 GLM 就能正常打，单应用拨号不走 DeepSeek。
  * - 拿不准默认 DeepSeek：把复杂任务误判给 GLM 的代价更大——GLM 的 do() 词汇表里
  *   没有 zoom、没有找人、没有确定性发送，接了也做不成。
