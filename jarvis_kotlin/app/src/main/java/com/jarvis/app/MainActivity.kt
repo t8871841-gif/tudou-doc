@@ -62,6 +62,7 @@ import androidx.webkit.WebViewAssetLoader
 import com.jarvis.app.asr.OfflineAsr
 import com.jarvis.app.asr.OfflineAsrSession
 import com.jarvis.app.brain.SpeechMood
+import com.jarvis.app.brain.ToolApproval
 import com.jarvis.app.hud.GradientLayerView
 import com.jarvis.app.hud.HudPalette
 import com.jarvis.app.local.LocalLlm
@@ -199,6 +200,10 @@ class MainActivity : Activity() {
     private lateinit var settingsPageHost: LinearLayout
     private lateinit var settingsPageContent: LinearLayout
     private val settingsPages = mutableMapOf<String, LinearLayout>()
+    // 第 111 批：工具审批页的行状态——页是启动时建一次的，档位文字存在这里，
+    // refreshToolApprovalRows() 在打开页时（与每次点按后）重算。
+    private val toolApprovalModeViews = mutableMapOf<String, TextView>()
+    private lateinit var toolApprovalSummaryView: TextView
 
     // 竖屏舞台动态/静态（设置「主界面」）：模式状态行 + 静图状态行，字段化以便
     // onActivityResult 与 openSettingsPage 都能刷新（设置页只建一次，状态行不跟着重建）。
@@ -3103,6 +3108,7 @@ class MainActivity : Activity() {
             Triple("📢", "主动播报", { v -> buildAnnounceSection(v) }),
             Triple("⏰", "晨报与出发提醒", { v -> buildBriefSection(v) }),
             Triple("📋", "操作审计", { v -> buildAuditSection(v) }),
+            Triple("🛡️", "工具审批", { v -> buildToolApprovalSection(v) }),
             Triple("ℹ️", "关于", { v -> buildAboutSection(v) })
         )
         for ((icon, title, builder) in pages) {
@@ -3133,6 +3139,7 @@ class MainActivity : Activity() {
             refreshSettingsBgCustomRows()
         }
         if (title == "Shizuku 配对") refreshShizukuStatus()
+        if (title == "工具审批") refreshToolApprovalRows()
     }
 
     private fun closeSettingsPage() {
@@ -3140,6 +3147,83 @@ class MainActivity : Activity() {
         settingsPageHost.visibility = View.GONE
         settingsListPanel.visibility = View.VISIBLE
         settingsScroll.scrollTo(0, 0)
+    }
+
+    /** 第 111 批：工具审批设置页（FoneClaw 审批模型）。33 个工具按风险分组，
+     * 点一行切换档位（自动放行 → 每次确认 → 拒绝），立即存；“全部恢复默认”
+     * 按风险把每档清回默认。页是启动时建一次的，行状态由 refreshToolApprovalRows()
+     * 在打开页时（与每次点按后）重算，与 Shizuku 页同款。 */
+    private fun buildToolApprovalSection(root: LinearLayout) {
+        root.addView(TextView(this).apply {
+            text = "工具审批"; textSize = 18f; setTextColor(Color.WHITE); setPadding(0, dp(24), 0, dp(8))
+        })
+        root.addView(TextView(this).apply {
+            text = "点一行切换档位：自动放行 → 每次确认 → 拒绝，立即生效。默认按风险定：只读不敏感的自动放行，其余先问你；拒绝的工具大脑不会再调。"; textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
+        })
+        toolApprovalSummaryView = TextView(this).apply {
+            textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
+        }
+        root.addView(toolApprovalSummaryView)
+        var currentRisk: ToolApproval.Risk? = null
+        for (entry in ToolApproval.entries()) {
+            if (entry.risk != currentRisk) {
+                currentRisk = entry.risk
+                root.addView(sectionTitle("「${ToolApproval.riskLabel(entry.risk)}」"))
+            }
+            val modeView = TextView(this).apply {
+                textSize = 14f; setTextColor(HudPalette.ICE)
+                setPadding(dp(8), 0, 0, 0)
+            }
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = null
+                attachPressScale(this)
+            }
+            row.addView(TextView(this).apply {
+                text = entry.name; textSize = 16f; setTextColor(HudPalette.ICE)
+                layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            })
+            row.addView(modeView)
+            row.setOnClickListener {
+                val next = when (ToolApproval.mode(this, entry.method)) {
+                    ToolApproval.Mode.AUTO -> ToolApproval.Mode.ASK
+                    ToolApproval.Mode.ASK -> ToolApproval.Mode.DENY
+                    ToolApproval.Mode.DENY -> ToolApproval.Mode.AUTO
+                }
+                ToolApproval.setMode(this, entry.method, next)
+                refreshToolApprovalRows()
+            }
+            toolApprovalModeViews[entry.method] = modeView
+            root.addView(glassWrapRow(row, 14f).apply {
+                layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(8)
+                }
+            })
+        }
+        root.addView(btn("全部恢复默认") {
+            ToolApproval.resetAll(this)
+            refreshToolApprovalRows()
+            toast("工具审批已恢复默认")
+        })
+        refreshToolApprovalRows()
+    }
+
+    /** 重算审批页每一行的档位文字与顶部的计数。页未建好时（启动中）直接返回。 */
+    private fun refreshToolApprovalRows() {
+        if (!::toolApprovalSummaryView.isInitialized) return
+        var auto = 0; var ask = 0; var deny = 0
+        for ((method, view) in toolApprovalModeViews) {
+            val m = ToolApproval.mode(this, method)
+            view.text = ToolApproval.modeLabel(m)
+            when (m) {
+                ToolApproval.Mode.AUTO -> auto++
+                ToolApproval.Mode.ASK -> ask++
+                ToolApproval.Mode.DENY -> deny++
+            }
+        }
+        toolApprovalSummaryView.text = "自动放行 $auto 个 · 每次确认 $ask 个 · 拒绝 $deny 个"
     }
 
     /** 关于页（2026-10-24 用户定）：上一张 Jarvis 金属字图标放大展示。 */

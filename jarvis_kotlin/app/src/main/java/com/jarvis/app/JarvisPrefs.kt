@@ -482,4 +482,20 @@ object JarvisPrefs {
     fun setSettingsCustomBgUri(ctx: Context, v: String) {
         p(ctx).edit().putString(KEY_SETTINGS_CUSTOM_BG_URI, v).apply()
     }
+
+    // ---------- 第 111 批：工具审批（FoneClaw 审批模型） ----------
+    // 每工具一个 key：approval_<method>，值 "auto"/"ask"/"deny"；没存 =
+    // 按风险默认（ToolApproval.defaultMode）。清掉全部就是恢复默认。
+    private const val KEY_APPROVAL_PREFIX = "approval_"
+
+    fun getToolApprovalModeRaw(ctx: Context, method: String): String =
+        p(ctx).getString(KEY_APPROVAL_PREFIX + method, "") ?: ""
+    fun setToolApprovalMode(ctx: Context, method: String, mode: String) {
+        p(ctx).edit().putString(KEY_APPROVAL_PREFIX + method, mode).apply()
+    }
+    fun clearToolApprovalModes(ctx: Context) {
+        val keys = p(ctx).all.keys.filter { it.startsWith(KEY_APPROVAL_PREFIX) }
+        if (keys.isEmpty()) return
+        p(ctx).edit().apply { keys.forEach { remove(it) } }.apply()
+    }
 }

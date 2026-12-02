@@ -1116,6 +1116,9 @@ class LocalBrain(
     private fun systemPrompt(): String = LocalPrompt.withPersona(
         "",
         JarvisBrain.activeScene(appContext),
+        // 第 111 批：工具审批摘要（DENY/ASK 的工具名）——reseatPersona() 每轮
+        // 比对整串，设置改了下一轮就生效，只丢一次前缀缓存（与场景切换同款）。
+        ToolApproval.promptSummary(appContext),
     )
 
     /**

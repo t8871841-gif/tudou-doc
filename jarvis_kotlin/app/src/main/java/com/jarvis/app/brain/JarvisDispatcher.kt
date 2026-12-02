@@ -84,9 +84,10 @@ class JarvisDispatcher(
                     "user next time they talk to you.",
             )
         }
-        // 第 110 批：工具审批关卡（FoneClaw 审批模型的前置钩子）。现在恒放行，
-        // 行为与以前一致；接上真正的审批设置后，这里的拒绝就是"要审批"的意思。
-        if (!ToolApproval.check(method)) {
+        // 第 111 批：工具审批关卡（FoneClaw 审批模型）。只有 DENY 拦下，
+        // ASK 不在这里拦——“先问用户”是提示词层的事（ToolApproval.promptSummary），
+        // 分发器里加等待会卡住任务脑。
+        if (!ToolApproval.check(ctx, method)) {
             return "工具 $method 当前未获批准：请到设置 → 工具审批里开启后再试"
         }
         val args = params ?: JSONObject()

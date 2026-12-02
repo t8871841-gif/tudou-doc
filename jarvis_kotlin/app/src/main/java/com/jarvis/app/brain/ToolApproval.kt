@@ -1,18 +1,174 @@
 package com.jarvis.app.brain
 
+import android.content.Context
+import com.jarvis.app.JarvisPrefs
+import com.jarvis.app.net.ToolSchemas
+
 /**
- * 第 110 批：工具审批关卡（FoneClaw 审批模型的前置钩子）。
+ * 第 111 批：工具审批（FoneClaw 审批模型 1:1 接入）。
  *
- * FoneClaw 给每个工具定风险分级：LOW 自动放行，SENSITIVE_READ /
- * DEVICE_CONTROL / EXTERNAL_EFFECT / DESTRUCTIVE 一律要审批。
- * Jarvis 现在还没有按工具审批的概念——这道关先占位，恒返回 true
- * （全部自动放行，行为与以前一致）；下一批（功能 3：工具审批设置）
- * 接上真正的设置（自动 / 要确认 / 拒绝）后，check() 按工具名查那
- * 份设置，dispatch() 门口已经调了它，不用再改分发器。
+ * FoneClaw 给每个工具定风险分级，Jarvis 照搬这套分级与默认档：
+ * LOW 自动放行；SENSITIVE_READ / DEVICE_CONTROL / EXTERNAL_EFFECT /
+ * DESTRUCTIVE 默认每次确认；拒绝（DENY）永不做默认，只能用户亲手设。
  *
- * 参数传的是分发键（method，如 device.sms.send），它是工具在
- * Jarvis 里的唯一身份，与 ToolSchemas.methodOf 是一一对应的。
+ * 三档的意思：
+ * - AUTO（自动放行）：分发器直接跑，提示词里不提。
+ * - ASK（每次确认）：分发器照常放行——“先问用户”是提示词层的事
+ *   （见 [promptSummary]），分发器里加等待会卡住任务脑，所以 ASK
+ *   不在这里拦。模型读到提示词后，先在对话里问用户、等答复再调。
+ * - DENY（拒绝）：分发器门口拦下，返回“未获批准”，模型也从提示词
+ *   里知道绝不能调、也不能换个工具绕过去。
+ *
+ * 存法：JarvisPrefs 里每工具一个 key（approval_<method>），值
+ * "auto"/"ask"/"deny"；没存 = 按风险默认。清掉就是恢复默认。
+ *
+ * [RISK] 是 33 个工具的唯一事实来源：FoneClaw 目录里有的按目录分级；
+ * Andee 独有的工具按同一套定义分级（只读无副作用=LOW；读隐私数据=
+ * SENSITIVE_READ；改本机状态=DEVICE_CONTROL；对外生效=EXTERNAL_EFFECT；
+ * 删数据=DESTRUCTIVE）。新工具加进 ToolSchemas 必须先补这一行；
+ * 没补的按 SENSITIVE_READ 保守处理（默认每次确认）。
+ *
+ * 参数传的是分发键（method，如 device.sms.send），它是工具在 Jarvis
+ * 里的唯一身份，与 ToolSchemas.methodOf 是一一对应的；提示词里出现
+ * 的是模型调工具用的 name。
  */
 object ToolApproval {
-    fun check(toolName: String): Boolean = true
+
+    enum class Risk { LOW, SENSITIVE_READ, DEVICE_CONTROL, EXTERNAL_EFFECT, DESTRUCTIVE }
+    enum class Mode { AUTO, ASK, DENY }
+
+    private val RISK: Map<String, Risk> = mapOf(
+        // LOW：只读、无副作用、不读隐私——FoneClaw 目录里都是 Auto。
+        "screen.ui_tree" to Risk.LOW,
+        "screen.tap_id" to Risk.LOW,
+        "screen.tap" to Risk.LOW,
+        "screen.long_press_id" to Risk.LOW,
+        "screen.long_press" to Risk.LOW,
+        "screen.swipe" to Risk.LOW,
+        "screen.wait" to Risk.LOW,
+        "screen.look_region" to Risk.LOW,
+        "device.connectivity" to Risk.LOW,
+        "device.steps" to Risk.LOW,
+        "device.battery" to Risk.LOW,
+        "device.facts" to Risk.LOW,
+        "device.sensors" to Risk.LOW,
+        "device.health_check" to Risk.LOW,
+        "device.memory" to Risk.LOW,
+        "device.storage" to Risk.LOW,
+        // SENSITIVE_READ：读隐私数据——FoneClaw 目录里都是 Require approval。
+        "screen.screenshot" to Risk.SENSITIVE_READ,
+        "device.apps" to Risk.SENSITIVE_READ,
+        "device.location" to Risk.SENSITIVE_READ,
+        "device.contacts" to Risk.SENSITIVE_READ,
+        "device.call_log" to Risk.SENSITIVE_READ,
+        "device.sms.list" to Risk.SENSITIVE_READ,
+        // DEVICE_CONTROL：改本机状态——FoneClaw 目录里都是 Require approval。
+        "screen.type" to Risk.DEVICE_CONTROL,
+        "screen.global" to Risk.DEVICE_CONTROL,
+        "device.launch" to Risk.DEVICE_CONTROL,
+        "device.volume" to Risk.DEVICE_CONTROL,
+        "device.brightness" to Risk.DEVICE_CONTROL,
+        "device.open_url" to Risk.DEVICE_CONTROL,
+        "device.alarm" to Risk.DEVICE_CONTROL,
+        // EXTERNAL_EFFECT：对外生效——FoneClaw 目录里都是 Require approval。
+        "screen.submit_input" to Risk.EXTERNAL_EFFECT,
+        "device.dial" to Risk.EXTERNAL_EFFECT,
+        "device.sms.send" to Risk.EXTERNAL_EFFECT,
+        "device.contacts.create" to Risk.EXTERNAL_EFFECT,
+        // DESTRUCTIVE：删数据——Jarvis 现有 33 个工具里没有，留给以后。
+    )
+
+    fun riskOf(method: String): Risk = RISK[method] ?: Risk.SENSITIVE_READ
+
+    /** 风险对应的默认档：LOW 自动放行，其余一律每次确认。 */
+    fun defaultMode(method: String): Mode =
+        if (riskOf(method) == Risk.LOW) Mode.AUTO else Mode.ASK
+
+    /** 当前档：设置里存了就用存的，没存（或存了非法值）按风险默认。 */
+    fun mode(ctx: Context, method: String): Mode = when (JarvisPrefs.getToolApprovalModeRaw(ctx, method)) {
+        "auto" -> Mode.AUTO
+        "ask" -> Mode.ASK
+        "deny" -> Mode.DENY
+        else -> defaultMode(method)
+    }
+
+    fun setMode(ctx: Context, method: String, mode: Mode) {
+        JarvisPrefs.setToolApprovalMode(ctx, method, mode.name.lowercase())
+    }
+
+    /**
+     * 分发器门口的关（JarvisDispatcher.dispatch 开头调）：只有 DENY 拦下，
+     * 其余放行。ASK 不在这里拦——见类 KDoc。
+     */
+    fun check(ctx: Context, method: String): Boolean = mode(ctx, method) != Mode.DENY
+
+    /** 全部恢复默认：清掉所有 approval_* 存值，没存的就是默认。 */
+    fun resetAll(ctx: Context) {
+        JarvisPrefs.clearToolApprovalModes(ctx)
+    }
+
+    fun modeLabel(mode: Mode): String = when (mode) {
+        Mode.AUTO -> "自动放行"
+        Mode.ASK -> "每次确认"
+        Mode.DENY -> "拒绝"
+    }
+
+    fun riskLabel(risk: Risk): String = when (risk) {
+        Risk.LOW -> "低风险"
+        Risk.SENSITIVE_READ -> "读隐私数据"
+        Risk.DEVICE_CONTROL -> "改设备状态"
+        Risk.EXTERNAL_EFFECT -> "对外生效"
+        Risk.DESTRUCTIVE -> "删数据"
+    }
+
+    /** 一条工具：(name, method, risk)，名单按 ToolSchemas 的表取，不另抄一份。 */
+    data class Entry(val name: String, val method: String, val risk: Risk)
+
+    /**
+     * 全部工具，按风险分组（LOW → SENSITIVE_READ → DEVICE_CONTROL →
+     * EXTERNAL_EFFECT → DESTRUCTIVE），组内保持 ToolSchemas 的顺序。
+     * sortedBy 是稳定排序，组内顺序不会乱。
+     */
+    fun entries(): List<Entry> {
+        val all = ToolSchemas.all()
+        val list = ArrayList<Entry>()
+        for (i in 0 until all.length()) {
+            val t = all.optJSONObject(i) ?: continue
+            val method = t.optString("method")
+            if (method.isEmpty()) continue
+            list.add(Entry(t.optString("name"), method, riskOf(method)))
+        }
+        val order = Risk.values().toList()
+        return list.sortedBy { order.indexOf(it.risk) }
+    }
+
+    /**
+     * 给系统提示词的审批摘要（英文，模型读）：DENY 的工具绝不能调，ASK 的
+     * 工具调之前先在对话里问用户。两边都空时返回 ""，提示词里不加这一节。
+     * LocalBrain.systemPrompt() 每轮经 reseatPersona() 比对，设置改了下一轮
+     * 就生效，只丢一次前缀缓存（与场景切换同款代价）。
+     */
+    fun promptSummary(ctx: Context): String {
+        val denied = ArrayList<String>()
+        val asked = ArrayList<String>()
+        for (e in entries()) {
+            when (mode(ctx, e.method)) {
+                Mode.DENY -> denied.add(e.name)
+                Mode.ASK -> asked.add(e.name)
+                Mode.AUTO -> {}
+            }
+        }
+        if (denied.isEmpty() && asked.isEmpty()) return ""
+        val sb = StringBuilder()
+        if (denied.isNotEmpty()) {
+            sb.append("Tools the user turned OFF in Settings → Tool approval — never call these, and do not work around them by doing the same thing with another tool or by hand:\n")
+            denied.forEach { sb.append("- ").append(it).append('\n') }
+        }
+        if (asked.isNotEmpty()) {
+            sb.append("Tools that need a yes first — before calling one of these, ask the user in chat and wait for their answer; do not call it in the same turn you ask:\n")
+            asked.forEach { sb.append("- ").append(it).append('\n') }
+        }
+        sb.append("Everything else is approved to call freely when the job needs it.")
+        return sb.toString()
+    }
 }
