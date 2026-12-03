@@ -100,7 +100,7 @@ object TripLoop {
         if (t.isEmpty()) return false
         if (Regex("\\d+\\s*天").containsMatchIn(t)) return true
         val dateNum = "[0-9一二三四五六七八九十]+"
-        if (Regex("$dateNum月$dateNum[号日]").containsMatchIn(t) ||
+        if (Regex("${dateNum}月${dateNum}[号日]").containsMatchIn(t) ||
             Regex("$dateNum[号日]").containsMatchIn(t)
         ) {
             if (t.contains("出发") || t.contains("走") || t.contains("去") || t.contains("回")) return true
@@ -382,7 +382,7 @@ object TripLoop {
                     finalReply = if (changeSummary.isNotBlank()) {
                         "$changeSummary$destNote\n已改好，存在行程计划（${planDoc.optString("id")}，修订号 $newRev）里。改的部分这次没拿高德核实，要核实再说一声。"
                     } else {
-                        "已改好，存在行程计划（${planDoc.optString("id")}，修订号 $newRev）里。$destNote改的部分这次没拿高德核实，要核实再说一声。"
+                        "已改好，存在行程计划（${planDoc.optString("id")}，修订号 $newRev）里。${destNote}改的部分这次没拿高德核实，要核实再说一声。"
                     }
                     return
                 }

@@ -87,7 +87,7 @@ object TripStore {
         val range = if (first.isNotEmpty() && last.isNotEmpty()) "，$first 至 $last" else ""
         val dep = doc.optString("departure").ifBlank { "出发地未定" }
         val depTime = doc.optString("departureTime").ifBlank { "出发时间未定" }
-        return "「${doc.optString("destination")}」${days?.length() ?: 0} 天$range，$depTime $dep出发，修订号 ${doc.optInt("revision", 1)}"
+        return "「${doc.optString("destination")}」${days?.length() ?: 0} 天$range，$depTime ${dep}出发，修订号 ${doc.optInt("revision", 1)}"
     }
 
     /** 人读版全文：标题 + 每天各站 + 散文详细行程（有才有）。 */
