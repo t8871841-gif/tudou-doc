@@ -99,6 +99,23 @@ object CustomClient {
         }
     }
 
+    /** 阶段 2：把一句进大脑的用户话以 user 身份写入聊天历史（与 addAssistantTurn 配对）。空文本不写。 */
+    fun addUserTurn(text: String) {
+        val t = text.trim()
+        if (t.isEmpty()) return
+        synchronized(this) {
+            history.add("user" to t)
+            trimHistory()
+        }
+    }
+
+    /** 阶段 2：取一份聊天历史的快照（role/content 对，供大脑恢复用）。 */
+    fun snapshotHistory(): List<Pair<String, String>> {
+        synchronized(this) {
+            return history.toList()
+        }
+    }
+
     /** 从服务端错误体里取 detail（Andee LlmHttpException.detail 同款）。 */
     private fun errorDetail(body: String): String {
         val detail = runCatching {

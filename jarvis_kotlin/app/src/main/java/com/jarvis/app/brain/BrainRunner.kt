@@ -7,6 +7,7 @@ import com.jarvis.app.JarvisAgent
 import com.jarvis.app.OrbController
 import com.jarvis.app.R
 import com.jarvis.app.TakeoverBorder
+import com.jarvis.app.net.CustomClient
 import com.jarvis.app.screen.ScreenController
 import com.jarvis.app.screen.TapMarkerUi
 import java.util.concurrent.CountDownLatch
@@ -18,8 +19,9 @@ import java.util.concurrent.TimeUnit
  *
  * 每次任务现场建一个 LocalBrain（配置按模型开关 + TaskRouter 现算，
  * 见 JarvisBrain.forTask）。不复用实例：LocalBrain.stop() 会关掉它自己
- * 的线程池，停过的大脑不能再跑第二轮；现场建也等于每任务历史清零，
- * 与原来 TaskLoop 每任务新历史的行为一致（跨任务记忆走 Notebook）。
+ * 的线程池，停过的大脑不能再跑第二轮。现场建，但历史不再清零：建脑时
+ * 把聊天路的持久对话记录（CustomClient.history）恢复进来（阶段 2）；
+ * 跨任务记忆仍走 Notebook。
  *
  * 清理（接管框收起、球回原位、自建控制器注销、current 槽清空）是幂等的，
  * 三处触发共用同一份：onFinal（正常结束 / 出错 / 没 Key）、onTurnEnd
@@ -72,8 +74,18 @@ object BrainRunner {
          */
         onApprovalRequest: (ApprovalRequest) -> Boolean =
             { req -> JarvisAgent.onApprovalRequest?.invoke(req) ?: false },
+        /**
+         * 阶段 2：本轮 user 句是否同步写进聊天历史。用户任务默认写；
+         * 内部核验（runTaskBlocking）不写——核验文本是内部指令，不是用户说的话。
+         */
+        recordUserTurn: Boolean = true,
         onFinal: (String) -> Unit,
     ): LocalBrain? {
+        // 阶段 2：聊天路与大脑路共用同一份持久对话记录（CustomClient.history）。
+        // 快照先取（只含此前各轮），再把本轮 user 句同步写进聊天历史；被拒的
+        // 任务（已有任务在跑 / 服务没开 / 没 Key）同样回话，成对完整。
+        val priorTurns = CustomClient.snapshotHistory()
+        if (recordUserTurn) CustomClient.addUserTurn(taskText)
         if (isRunning()) {
             onFinal("已经有一个任务在进行中，等它做完或喊停再说新的。")
             return null
@@ -140,6 +152,8 @@ object BrainRunner {
         brain = created
         current = created
         pendingCleanup = cleanup
+        // 阶段 2：把快照恢复进新实例（本轮只由 submit 写入一次，不重复）。
+        created.restoreHistory(priorTurns)
         try {
             created.submit(taskText)
         } catch (_: java.util.concurrent.RejectedExecutionException) {
@@ -168,7 +182,7 @@ object BrainRunner {
     ): String {
         val latch = CountDownLatch(1)
         var result: String? = null
-        val brain = runTask(ctx, taskText, isAlive = isAlive) { reply ->
+        val brain = runTask(ctx, taskText, isAlive = isAlive, recordUserTurn = false) { reply ->
             result = reply
             latch.countDown()
         }

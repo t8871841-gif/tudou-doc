@@ -303,6 +303,32 @@ class LocalBrain(
     }
 
     /**
+     * 阶段 2：把聊天路的持久对话记录恢复进新实例。只在建脑后、submit 之前调一次。
+     *
+     * 经 loop 线程执行：与 submit 的 runTurn 同一执行器 FIFO 排队，保证恢复先于
+     * 首轮执行。先补系统消息——runTurn 只在 history 为空时才补（恢复后非空就
+     * 不再补），而 reseatPersona 又假定 history[0] 是系统消息；再按顺序追加
+     * 各轮，最后按现有预算裁剪（MAX_HISTORY / MAX_HISTORY_CHARS 的数字不动）。
+     * 建脑后立即被停时 loop 已关，恢复静默丢弃（submit 同样递不进去，走既有竞态处理）。
+     */
+    fun restoreHistory(turns: List<Pair<String, String>>) {
+        if (turns.isEmpty()) return
+        try {
+            loop.execute {
+                if (history.isEmpty()) {
+                    history += JSONObject().put("role", "system").put("content", systemPrompt())
+                }
+                for ((role, content) in turns) {
+                    history += JSONObject().put("role", role).put("content", content)
+                }
+                trimHistory()
+            }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            // 建脑后立即被停：恢复丢弃，不抛给调用方。
+        }
+    }
+
+    /**
      * Start a turn nobody just asked for: a todo came due.
      *
      * Deferred rather than interrupting. See [busy] — the alternative is
