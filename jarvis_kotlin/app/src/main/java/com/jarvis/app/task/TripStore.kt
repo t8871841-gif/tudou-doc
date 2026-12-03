@@ -7,14 +7,15 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * 阶段 3：行程单源——行程计划只存一份，`travel_plans/*.json`。
+ * 阶段 3：行程单源——行程计划只存一份，`travel_plans/<id>.json`。
  *
  * 选型（阶段 3 实施前定）：JSON 为单源，Markdown 不再是存法。
  * 理由：大脑的行程工具（travel_plan_*，目录 1:1，参数形状不能动）本来就
  * 说 JSON——结构化字段、修订号、冲突检测都在；出发日期/时间是可查的字段，
- * 不是要从散文里抠的文字。反过来让工具去解析散文行程不可靠。`trips/*.md`
+ * 不是要从散文里抠的文字。反过来让工具去解析散文行程不可靠。`trips/<name>.md`
  * 是旧格式：只读兜底（用户手机上已有的旧行程照常能看、能改），不再写新文件；
  * 改旧行程时拿到合法 days 就转存成 JSON，.md 留作备份。
+ * （注意：注释正文里别写路径通配写法，Kotlin 块注释可嵌套，写了就吞掉后面的结尾，编不过——jk-v148 就是这么死的。）
  *
  * 各字段（与 TravelPlanCommands.createPlan 的 doc 同形）：
  * id / revision / destination / departure / departureTime(HH:mm) / zoneId /
