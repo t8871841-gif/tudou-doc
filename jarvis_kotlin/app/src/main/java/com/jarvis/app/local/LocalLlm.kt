@@ -193,4 +193,21 @@ object LocalLlm {
         JarvisPrefs.setLocalLlmPath(ctx, "")
         return f?.delete() ?: true
     }
+
+    // NPU 档已删（用户 2026-11-28 定），但 filesDir/npu/ 里的 3.16GB 模型文件还在手机上。
+    // NPU 代码已全删，这里只剩删文件：npu 目录里只有 .litertlm 模型 + marker，整目录删干净没副作用。
+    private const val NPU_DIR = "npu"
+
+    fun npuResidualBytes(ctx: Context): Long {
+        val dir = File(ctx.filesDir, NPU_DIR)
+        if (!dir.exists()) return 0
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    /** 删掉整个 filesDir/npu/，返回腾出的字节数（没有残留时返回 0）。 */
+    fun deleteNpuResidual(ctx: Context): Long {
+        val freed = npuResidualBytes(ctx)
+        File(ctx.filesDir, NPU_DIR).deleteRecursively()
+        return freed
+    }
 }

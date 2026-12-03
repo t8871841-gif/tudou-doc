@@ -4612,6 +4612,19 @@ class MainActivity : Activity() {
             refreshLocalStatus()
             toast("模型已删除")
         })
+        // NPU 残留清理（2026-12-03 用户确认手机上还在，占 3.46GB 用户数据）：删 filesDir/npu/ 整目录。
+        val npuStatusView = TextView(this).apply { textSize = 12f; setTextColor(0x8AFFFFFF.toInt()) }
+        root.addView(npuStatusView)
+        fun refreshNpuStatus() {
+            val b = LocalLlm.npuResidualBytes(this@MainActivity)
+            npuStatusView.text = if (b > 0) "NPU 残留模型：${"%.2f".format(b / 1024.0 / 1024.0 / 1024.0)} GB（NPU 档已删，文件还在）" else "无 NPU 残留文件"
+        }
+        refreshNpuStatus()
+        root.addView(btn("清理 NPU 残留模型") {
+            val freed = LocalLlm.deleteNpuResidual(this@MainActivity)
+            refreshNpuStatus()
+            toast(if (freed > 0) "已清理，腾出 ${"%.2f".format(freed / 1024.0 / 1024.0 / 1024.0)} GB" else "没有 NPU 残留文件")
+        })
     }
 
     private fun refreshLocalStatus() {
