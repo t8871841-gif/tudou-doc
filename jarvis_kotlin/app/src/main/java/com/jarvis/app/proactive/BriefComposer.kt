@@ -7,8 +7,11 @@ import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
 import com.jarvis.app.JarvisPrefs
 import com.jarvis.app.ReminderScheduler
+import com.jarvis.app.command.SysinfoCommands
 import com.jarvis.app.data.WeatherTool
+import com.jarvis.app.net.LlmRegistry
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -20,6 +23,12 @@ import java.util.Locale
  * 第二梯队批四新增的真实天气数据。日历没授权时如实说看不到，不假装没有日程；
  * 天气城市没配置/查询失败时如实说没有，不编造数值（这条红线继承自 CustomClient
  * 的系统提示词，晨报走的是独立的本地组稿通道，同样要守）。
+ *
+ * 简报接系统信息（2026-12-03，用户定“查询结果写一段摘要”）：组稿时先调
+ * sysinfo_query 查昨天 0 点到现在的缓存（先采后查，超过 6 小时没同步就补采
+ * 一轮），再让聊天模型（LlmRegistry.chatClient，单轮 askOnce，不进聊天历史）
+ * 写一段不超过 100 字的摘要。查不到、没什么新的、模型没连上时各有去处，
+ * 简报本身不断、不编数。
  */
 object BriefComposer {
 
@@ -27,6 +36,41 @@ object BriefComposer {
 
     fun hasCalendarPermission(ctx: Context): Boolean =
         ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
+
+    /** 系统信息摘要的指令：只说值得早上知道的事，不编造，不寒暄。 */
+    private const val SYSINFO_SUMMARY_PROMPT = "你是 Jarvis 的晨报助手。下面是手机系统信息缓存的查询结果（通知、短信、通话、日程的会话摘要，带一句缓存覆盖说明）。写一段不超过 100 字的中文摘要，只说值得先生早上知道的事：未接来电、未读的重要短信和通知。已经标“已读”的不用提；覆盖说明里写了没采到的来源，不要假装全。没有值得说的事就只回“没什么新的”四个字，不要编造查询结果里没有的人名、时间和数字，不要加寒暄。"
+
+    /** 模型 30 秒内没回（或报错）：简报里如实说一句，不贴原始错误串。 */
+    private const val SYSINFO_SUMMARY_FAILED = "系统信息摘要没写出来。"
+
+    /**
+     * 系统信息摘要：查昨天 0 点到现在的缓存，让模型写一段摘要。
+     * 返回 null 时本段直接不出现（查不到、或没什么新的）；模型失败时返回一句
+     * 如实说明，简报本身不断。单轮问答，不进聊天历史；超时 30 秒就放弃。
+     */
+    private suspend fun summarizeSysinfo(ctx: Context): String? {
+        val startCal = Calendar.getInstance().apply {
+            add(Calendar.DAY_OF_YEAR, -1)
+            set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+        }
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        // querySysinfo 内部先验参、再按需补采一轮缓存；空结果是它自己的固定句式。
+        val query = SysinfoCommands.querySysinfo(ctx, "all", "", fmt.format(startCal.time), fmt.format(Date()), 30)
+        if (query.startsWith("系统信息缓存里没找到符合条件的")) return null
+        val summary = withTimeoutOrNull(30_000) {
+            suspendCancellableCoroutine<String?> { cont ->
+                LlmRegistry.chatClient().askOnce(
+                    ctx, SYSINFO_SUMMARY_PROMPT, query, null,
+                    isAlive = { cont.isActive },
+                    onResult = { if (cont.isActive) cont.resume(it) },
+                    onError = { if (cont.isActive) cont.resume(null) }
+                )
+            }
+        } ?: return SYSINFO_SUMMARY_FAILED
+        val s = summary.trim()
+        if (s.isEmpty() || s.trimEnd('。') == "没什么新的") return null
+        return "系统信息：$s" + if (s.endsWith("。") || s.endsWith("！") || s.endsWith("？")) "" else "。"
+    }
 
     /** 今天 0 点到明天 0 点的日程，按开始时间排序；没授权或查询失败返回空列表（调用方靠 hasCalendarPermission 区分）。 */
     fun todaysEvents(ctx: Context): List<CalEvent> {
@@ -113,6 +157,8 @@ object BriefComposer {
             (it["atMs"] as? Long ?: 0L) > System.currentTimeMillis()
         }
         if (upcoming > 0) sb.append("另外有 $upcoming 条提醒在排队。")
+        // 系统信息摘要：查不到、没什么新的时不出现；模型失败时如实说一句。
+        summarizeSysinfo(ctx)?.let { sb.append(it) }
         sb.append("祝今天顺利。")
         return sb.toString()
     }
