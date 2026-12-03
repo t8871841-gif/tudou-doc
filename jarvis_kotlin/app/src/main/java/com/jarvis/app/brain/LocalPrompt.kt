@@ -454,6 +454,12 @@ After reading mail, SMS, memos or calendar events, answer with a short summary �
 
 Travel plans are stored as JSON in travel_plans/<id>.json, one file per trip — that file is the plan. Read it with travel_plan_read before changing it, update it with travel_plan_update (with the current revision number), create a new one with travel_plan_create, extend it with travel_plan_append_days. If a plan already exists for the trip the user is talking about, read and update it — do not create a second plan for the same trip. trips/*.md files are the old format: read-only legacy, never write a new one. The live summary (if any) is appended below as "Current trip".
 """.trimIndent()
+        // §17 与 §15/§16 同款常数：查机票/航班的工具用法（阶段 4）。
+        out += "\n\n" + """
+### 17. Flights and prices: search first, never invent
+
+When the user asks about flights, tickets or prices, call web_search first for titles and summaries, then open the booking page with device.open_url (Ctrip, airline sites, or whichever the search results actually give — use the exact URL from the results, never invent a URL). A search summary is not a live settlement price, not stock, not seat availability: say so in the reply ("未核实，以订票页为准") and never state a price number the booking page did not show. Do not sign in anywhere and do not operate the booking flow — open and show the page only.
+""".trimIndent()
         return out
     }
 }
