@@ -76,7 +76,9 @@ object BrainRunner {
             { req -> JarvisAgent.onApprovalRequest?.invoke(req) ?: false },
         /**
          * 阶段 2：本轮 user 句是否同步写进聊天历史。用户任务默认写；
-         * 内部核验（runTaskBlocking）不写——核验文本是内部指令，不是用户说的话。
+         * 内部核验（runTaskBlocking）不写也不读——核验文本是内部指令，不是用户
+         * 说的话；核验脑也不恢复历史，只剩系统消息与本轮核验指令（Claude 审
+         * 阶段 2、3，第 1 条）。
          */
         recordUserTurn: Boolean = true,
         onFinal: (String) -> Unit,
@@ -84,7 +86,10 @@ object BrainRunner {
         // 阶段 2：聊天路与大脑路共用同一份持久对话记录（CustomClient.history）。
         // 快照先取（只含此前各轮），再把本轮 user 句同步写进聊天历史；被拒的
         // 任务（已有任务在跑 / 服务没开 / 没 Key）同样回话，成对完整。
-        val priorTurns = CustomClient.snapshotHistory()
+        // 核验脑（recordUserTurn = false）读也不读、写也不写：只剩系统消息
+        // 与本轮核验指令的严格单轮契约——历史灌进去会带偏“只输出一个 JSON
+        // 动作”的格式（Claude 审阶段 2、3，第 1 条）。
+        val priorTurns = if (recordUserTurn) CustomClient.snapshotHistory() else emptyList()
         if (recordUserTurn) CustomClient.addUserTurn(taskText)
         if (isRunning()) {
             onFinal("已经有一个任务在进行中，等它做完或喊停再说新的。")
@@ -153,7 +158,8 @@ object BrainRunner {
         current = created
         pendingCleanup = cleanup
         // 阶段 2：把快照恢复进新实例（本轮只由 submit 写入一次，不重复）。
-        created.restoreHistory(priorTurns)
+        // 核验脑不恢复——见上，读的那一半也一起挡。
+        if (recordUserTurn) created.restoreHistory(priorTurns)
         try {
             created.submit(taskText)
         } catch (_: java.util.concurrent.RejectedExecutionException) {

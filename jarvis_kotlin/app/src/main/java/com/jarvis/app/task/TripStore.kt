@@ -22,16 +22,18 @@ import java.io.File
  * preparation / packing / budget / currency / travelers / pace / places /
  * legs / itinerary（散文全文） / other / createdAt / updatedAt。
  * 规划循环不问 preparation/packing/budget——先空着，大脑后续按用户要求
- * 用 travel_plan_update 补；departureTime 没给就空着，不编。
- * departureTime 的来源：done 动作里用户说了就用说的；没说就取
- * days 第一天第一个 stop 的 start（那就是出发）。
+ * 用 travel_plan_update 补；departureTime 没给就空着，不编——第一天第一个
+ * stop 的 start 是“第一个活动几点开始”，不是“用户几点出发”，不能拿来
+ * 当出发时间（Claude 审阶段 2、3，第 5 条；travel_plan_create 同款立场：
+ * 没给就不编）。planSummary 对空值写“出发时间未定”。
  *
  * 待问问题（pending.txt，30 分钟过期）仍是机器状态，不动；但它不再只活
  * 在文件里——promptSection 每轮把它连同最新行程摘要一起注入大脑。
  *
- * id 沿用工具同一套转法（中文目的地会被滤掉，id 只剩首日日期，如 2026-12-10）：
- * 同一天出发的两趟不同行程会撞 id，后一趟视为前一趟的重排（旧版存档）。
- * 这是工具既有的行为，不是阶段 3 新引入的；真撞上时旧版在 archive 里。
+ * id 沿用工具同一套转法（中文目的地会被滤掉，id 只剩首日日期，如 2026-12-10）。
+ * 同 id 且目的地相同才视为重排（旧版存档、修订号 +1）；同 id 但目的地不同
+ * 时不是重排——加后缀分流（-2、-3…），旧计划原样不动（Claude 审阶段 2、3，
+ * 第 2 条：这条路径现在是语音规划主入口，撞 id 不能再静默覆盖）。
  */
 object TripStore {
 
@@ -61,7 +63,12 @@ object TripStore {
         false
     }
 
-    /** 最新行程计划（按 updatedAt，其次 createdAt），没有返回 null。 */
+    /**
+     * 最新行程计划（按 updatedAt，其次 createdAt），没有返回 null。
+     * 注意：每轮对话都会扫一遍 travel_plans/ 目录（systemPrompt →
+     * promptSection）；行程文件少时没关系，长期可换“最新计划 id”轻量
+     * 索引（Claude 审阶段 2、3，第 4 条，暂记）。
+     */
     fun latestPlanDoc(ctx: Context): JSONObject? = try {
         plansDir(ctx).listFiles()
             ?.filter { it.isFile && it.name.endsWith(".json") }
@@ -125,7 +132,9 @@ object TripStore {
     /**
      * 规划循环的 done 动作落盘：写一份 JSON 行程计划（单源）。
      * 成功返回 plan id；失败返回 (null, 原因)，调用方改走 .md 兜底并明说。
-     * 已有同 id 计划时视为重排：旧版存档、修订号 +1（createdAt 保留）。
+     * 已有同 id 计划时：目的地相同才视为重排（旧版存档、修订号 +1，
+     * createdAt 保留）；目的地不同则加后缀分流（-2、-3…），旧计划不动。
+     * departureTime 没给就空着，不拿第一天首站时间冒充（见文件头注释）。
      */
     fun saveLoopPlan(
         ctx: Context, destination: String, departure: String, departureTime: String,
@@ -136,14 +145,24 @@ object TripStore {
         if (days == null || days.length() == 0) return null to "模型没给按天排的结构化行程（days 为空）"
         TravelPlanCommands.validateDays(days)?.let { return null to it }
         val firstDate = days.optJSONObject(0)?.optString("date").orEmpty()
-        val pid = TravelPlanCommands.slugify("$dest-$firstDate")
+        var pid = TravelPlanCommands.slugify("$dest-$firstDate")
             ?: return null to "行程 id 转不出来"
         val now = System.currentTimeMillis()
-        val existing = readPlanDoc(ctx, pid)
-        if (existing != null) archivePlan(ctx, existing)
-        val depTime = departureTime.trim().ifBlank {
-            days.optJSONObject(0)?.optJSONArray("stops")?.optJSONObject(0)?.optString("start").orEmpty()
+        var existing = readPlanDoc(ctx, pid)
+        if (existing != null && existing.optString("destination") != dest) {
+            // 同日出发、目的地不同：不是重排，分流加后缀（-2、-3…）；同后缀
+            // 上已是同一目的地时才当成那一趟的重排。旧计划原样不动。
+            var n = 2
+            while (true) {
+                val alt = "$pid-$n"
+                val altDoc = readPlanDoc(ctx, alt)
+                if (altDoc == null) { pid = alt; existing = null; break }
+                if (altDoc.optString("destination") == dest) { pid = alt; existing = altDoc; break }
+                n++
+            }
         }
+        if (existing != null) archivePlan(ctx, existing)
+        val depTime = departureTime.trim()
         val doc = JSONObject()
             .put("id", pid)
             .put("revision", (existing?.optInt("revision", 0) ?: 0) + 1)
@@ -176,6 +195,10 @@ object TripStore {
     /**
      * 改行程落盘（JSON 路）：days 给了就校验并替换，itinerary 给了就替换，
      * destination 给了就改；旧版存档、修订号 +1。成功返回新修订号，失败返回 (null, 原因)。
+     * 刻意不做修订号冲突检测：TripLoop 单线程顺序执行，调用方手里的 doc 就是
+     * 刚从磁盘读到的当前版；大脑自己的 travel_plan_update 工具（JarvisDispatcher
+     * 路）另有修订号校验（对不上就报冲突、不覆盖）。两条路径安全等级不同，是
+     * 有意的（Claude 审阶段 2、3，第 3 条，记一笔）。
      */
     fun updateLoopPlan(
         ctx: Context, doc: JSONObject, days: JSONArray?, itinerary: String, destination: String?,
