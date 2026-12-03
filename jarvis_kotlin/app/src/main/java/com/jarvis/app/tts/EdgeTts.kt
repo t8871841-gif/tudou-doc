@@ -1687,8 +1687,35 @@ object EdgeTts {
         return if (timedOut) emptyList() else out
     }
 
-    /** 与 speak() 同一套清洗（换行折成空格、去首尾空白），供 splitSentences 用。 */
-    private fun cleanText(text: String): String = text.replace(Regex("[\r\n]+"), " ").trim()
+    /**
+     * 语音播报前清洗（2026-12-03 用户反馈：回复里的 **、[END] 等符号会被语音逐字念出来）：
+     * 只动语音侧，气泡里显示的原文不动。
+     * - Markdown 标记（**、__、~~、*、_、#、反引号、>、|、--- 分隔线）只去符号、留文字；
+     * - [文字](地址) 链接只留文字、去地址；裸 URL 整个去掉；行首的 - / • 列表符去掉；
+     * - [END]、[calm] 这类短英文方括号标记整个去掉；其他方括号只去括号、留内容；
+     * - 普通中文标点（，。、：；？！）保留，TTS 本来就读成停顿、不念出来。
+     */
+    fun sanitizeForSpeech(text: String): String {
+        var s = text.replace(Regex("[\r\n]+"), " ")
+        // Markdown 链接 [文字](地址) → 只留文字
+        s = s.replace(Regex("\\[([^\\]]+)\\]\\([^\\)]*\\)"), "$1")
+        // 方括号标记：内含中文的只去括号留内容（如 [12月11日]）；纯英文/数字短标记整个去掉（如 [END]、[calm]）
+        s = s.replace(Regex("\\[[^\\[\\]]{1,20}\\]")) { m ->
+            val inner = m.value.substring(1, m.value.length - 1)
+            if (inner.any { it in '\u4e00'..'\u9fff' }) inner else ""
+        }
+        // 裸 URL 整个去掉
+        s = s.replace(Regex("https?://\\S+"), "")
+        // 行首列表符 "- " / "• "（负号如 -15度 后面没空格，不会误伤）
+        s = s.replace(Regex("(^|\\s)[-•·]\\s+"), "$1")
+        // Markdown 残留符号与 --- 分隔线
+        s = s.replace(Regex("[*_`#>|~]+"), "")
+        s = s.replace(Regex("-{2,}"), "")
+        return s.replace(Regex("\\s+"), " ").trim()
+    }
+
+    /** 与 speak() 同一套清洗，供 splitSentences 用。 */
+    private fun cleanText(text: String): String = sanitizeForSpeech(text)
 
     /**
      * 对外切句：与 speak() → runSynthesis() 内 split() 的切分完全一致（先清洗再切），

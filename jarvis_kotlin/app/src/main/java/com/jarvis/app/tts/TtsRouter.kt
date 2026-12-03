@@ -31,6 +31,11 @@ object TtsRouter {
             onDone(false)
             return
         }
+        // 语音清洗（2026-12-03 用户反馈）：回复里的 **、[END] 等符号会被语音逐字念出来；
+        // 入口洗一次，Edge 与系统 TTS 两路、重试/续播、句回调拿到的都是干净文本；
+        // 气泡里显示的原文不动。洗空了（只剩符号）直接报失败，不空念。
+        val clean = EdgeTts.sanitizeForSpeech(text)
+        if (clean.isEmpty()) { onDone(false); return }
         val myStopSeq = stopSeq
         var started = false
         val startOnce: () -> Unit = {
@@ -40,16 +45,16 @@ object TtsRouter {
             }
         }
         when (JarvisPrefs.getTtsEngine(ctx)) {
-            "system" -> speakSystem(ctx, text, startOnce, onSentence) { ok -> onDone(ok) }
-            "edge" -> speakEdge(ctx, text, attemptsLeft = 2, startOnce, myStopSeq, onSentence) { ok -> onDone(ok) }
-            else -> speakEdge(ctx, text, attemptsLeft = 2, startOnce, myStopSeq, onSentence) { ok ->
+            "system" -> speakSystem(ctx, clean, startOnce, onSentence) { ok -> onDone(ok) }
+            "edge" -> speakEdge(ctx, clean, attemptsLeft = 2, startOnce, myStopSeq, onSentence) { ok -> onDone(ok) }
+            else -> speakEdge(ctx, clean, attemptsLeft = 2, startOnce, myStopSeq, onSentence) { ok ->
                 if (ok) {
                     onDone(true)
                 } else if (stopSeq != myStopSeq) {
                     // 中途被停了：不要兜底到系统 TTS，直接报失败（调用方靠 genSeq 丢弃）。
                     onDone(false)
                 } else {
-                    speakSystem(ctx, text, startOnce, onSentence) { sysOk -> onDone(sysOk) }
+                    speakSystem(ctx, clean, startOnce, onSentence) { sysOk -> onDone(sysOk) }
                 }
             }
         }
