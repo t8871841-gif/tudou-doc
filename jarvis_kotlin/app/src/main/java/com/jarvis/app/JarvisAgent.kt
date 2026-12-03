@@ -706,7 +706,7 @@ object JarvisAgent {
             val text = fullText.toString().trim()
             // 脑移植 SpeechMood：去心情标记后再念（模型没发标记时原样返回）；
             // 纯标记、无正文时直接收尾，不空念一次。
-            val spoken = SpeechMood.parse(text).text
+            val spoken = SpeechMood.parse(text).text.trim()
             if (spoken.isEmpty()) {
                 finish()
                 return
@@ -796,7 +796,7 @@ object JarvisAgent {
         private fun finish() {
             if (finished) return
             finished = true
-            onFinish(fullText.toString().trim())
+            onFinish(SpeechMood.parse(fullText.toString()).text.trim())
         }
     }
 
@@ -804,7 +804,7 @@ object JarvisAgent {
         if (mySeq != genSeq) return
         // 脑移植 SpeechMood：先解析心情标记，去标记后的正文用于播报/记历史/推气泡；
         // 模型没发标记时 parse 原样返回，不影响现有回复。
-        val text = SpeechMood.parse(reply).text
+        val text = SpeechMood.parse(reply).text.trim()
         // M20：本地模型/任务/技能/天气/本地指令/看屏的回复也进聊天历史。
         // 聊天流式路径（askCustom）由 CustomClient.askStream 成对写历史，不走这里，不会重复记。
         CustomClient.addAssistantTurn(text)

@@ -2,6 +2,7 @@ package com.jarvis.app.net
 
 import android.content.Context
 import com.jarvis.app.JarvisPrefs
+import com.jarvis.app.brain.SpeechMood
 import com.jarvis.app.config.ScenePresets
 import okhttp3.Call
 import okhttp3.Callback
@@ -475,7 +476,7 @@ object CustomClient {
                         fun savePartialHistory() {
                             if (historySaved) return
                             historySaved = true
-                            val reply = full.toString().trim()
+                            val reply = SpeechMood.parse(full.toString()).text.trim()
                             if (reply.isEmpty()) return
                             synchronized(this@CustomClient) {
                                 history.add("user" to userText)

@@ -64,13 +64,14 @@ WINK, WAVE, PROTECT, CELEBRATE, REST,
 * every ordinary name for one maps to the nearest of the six — in English
 * and in Chinese, because this device mostly answers in Chinese.
 * - **A bracket is only eaten when it is clearly not words.** `[12条]` out of
-* a notification summary, `[END]` out of our own prompt, and the label half
-* of every markdown link all have to survive. Letters-only excludes the
-* first, SHOUTING excludes the second and a following `(` excludes the
-* third; what is left is a lowercase word the model wrote in brackets,
+* a notification summary and the label half of every markdown link all have
+* to survive. Letters-only excludes the first and a following `(` excludes
+* the second; what is left is a lowercase word the model wrote in brackets,
 * which is a face attempt whether or not we know the word. An unrecognised
 * one is dropped silently and changes no face — the previous face holds,
-* which is what a reply with one marker does anyway.
+* which is what a reply with one marker does anyway. SHOUTING still excludes
+* badges like `[SALE]` — except `[END]`, our own retired sentinel, which is
+* dropped explicitly at this exit so it never reaches the screen or the ear.
 * - **Parsing happens before the text is logged or spoken, never after.** A
 * marker that reaches the chat history is visible junk in the user's
 * scrollback, and one that reaches TTS gets read out loud as "happy".
@@ -183,11 +184,12 @@ private val MARKER = Regex("[\\[\\uFF3B\\u3010]\\s*([A-Za-z\\u4e00-\\u9fff]{1,12
 *
 * Leaving unknown tags alone was the original rule and it is what put
 * "angry" in the user's ear. But deleting *every* unknown bracket is worse
-* — `[END]` is a sentinel in our own prompt, and a notification badge
-* reads `[SALE]`. The discriminator that actually separates them is case:
-* a model writing a feeling types it in lowercase, and sentinels and
-* badges are SHOUTED. Markdown link labels are excluded by the `(` that
-* always follows them.
+* — a notification badge reads `[SALE]`. The discriminator that actually
+* separates them is case: a model writing a feeling types it in lowercase,
+* and sentinels and badges are SHOUTED. Markdown link labels are excluded
+* by the `(` that always follows them. The one exception is `[END]`, our
+* own retired sentinel: the prompt no longer asks for it, and a stray one
+* is dropped explicitly (see `parse`), so it never reaches screen or ear.
 *
 * A dropped tag changes no face. Holding the previous one is the same
 * degradation as a reply with a single marker, which is already the
@@ -223,7 +225,10 @@ val mood = VOCABULARY[word.lowercase()]
 // Not a face. Either drop it silently or leave it to be spoken —
 // and "leave it" means leaving the brackets too, so this branch
 // must not touch [cursor] or the whitespace around the match.
-if (mood == null &&
+// `[END]` is our own retired sentinel (the prompt no longer asks for
+// it): drop it at this single exit like any other marker, so a model
+// that still writes it out of habit never leaks it to screen or ear.
+if (mood == null && word != "END" &&
 !droppable(word, raw.getOrNull(m.range.last + 1))
 ) continue
 
