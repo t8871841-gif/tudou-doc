@@ -2,6 +2,7 @@ package com.jarvis.app.task
 
 import android.content.Context
 import com.jarvis.app.JarvisPrefs
+import com.jarvis.app.data.WeatherTool
 
 /**
  * 自动选模型·第 1 批：按任务文本定本次任务用哪个脑子。
@@ -276,5 +277,46 @@ object TaskRouter {
             if (lower.contains(name.lowercase())) found += canonical
         }
         return found.toList()
+    }
+
+    // ---- 阶段 1（2026-12-03）：单次意图判定 ----
+    // handleUtterance 原先是七八个 if-return 的串联；现在每句话只判定一次意图，
+    // 判定结果驱动现有各处理分支。分类器只组合现有各门函数，不发明新规则；
+    // 各门判定的顺序与原 if-return 链完全一致，路由结果与现 HEAD 逐句一致
+    // （验收见审查包 §4；分类结果写进审计日志，字段：原句、意图、依据）。
+    // 本地指令是试探执行（tryHandle 命中即办，无独立“会不会处理”谓词），
+    // 不进分类器：handleUtterance 先试 tryHandle，未命中再分类。
+    enum class Intent {
+        TRIP_TASK, TRIP_REVISION, TRIP_VIEW, TRIP_ANSWER, TASK, BARE_SEND, SKILL, TAP, SCREEN, WEATHER, CHAT
+    }
+
+    data class IntentResult(val intent: Intent, val evidence: String)
+
+    // 点按与看屏的判定正则（阶段 1 从 JarvisAgent 移来，模式与语义原样不动）。
+    val TAP_INTENT = Regex("^(帮我)?点(一下|击)?\\s*(.+)$")
+    val SCREEN_QUESTION = Regex("(屏幕上|这上面|这是什么|这是啥|这个(按钮|图标|东西)|这上边)")
+
+    fun classify(text: String, ctx: Context, hasSkill: Boolean): IntentResult {
+        val notTask = !isTaskText(text)
+        // 行程四门（顺序与原 || 链一致；第一门无 notTask 守卫，保持现状，见审查包 §4 第 13 条）。
+        if (TripLoop.looksLikeTripTask(text)) return IntentResult(Intent.TRIP_TASK, "命中行程规划句式")
+        if (TripLoop.looksLikeTripRevision(text) && TripLoop.hasSavedTrip(ctx) && notTask)
+            return IntentResult(Intent.TRIP_REVISION, "命中改行程句式且有已存行程")
+        if (TripLoop.looksLikeTripView(text) && TripLoop.hasSavedTrip(ctx) && notTask)
+            return IntentResult(Intent.TRIP_VIEW, "命中看行程句式且有已存行程")
+        if (TripLoop.hasPendingQuestion(ctx) && notTask && TripLoop.looksLikeTripAnswer(text))
+            return IntentResult(Intent.TRIP_ANSWER, "待问问题未答且像回答")
+        if (isTaskText(text) || looksLikeRequest(text))
+            return IntentResult(Intent.TASK, "命中任务句式/请求句式")
+        if (isBareSend(text) && !isBareSendQuestion(text) &&
+            !text.contains("给") && !text.contains("向") && !text.contains("跟")
+        ) return IntentResult(Intent.BARE_SEND, "发信息缺收件人")
+        if (hasSkill) return IntentResult(Intent.SKILL, "命中技能")
+        val tapMatch = TAP_INTENT.find(text)
+        if (tapMatch != null && tapMatch.groupValues[3].isNotBlank())
+            return IntentResult(Intent.TAP, "命中点按意图：${tapMatch.groupValues[3].trim()}")
+        if (SCREEN_QUESTION.containsMatchIn(text)) return IntentResult(Intent.SCREEN, "命中看屏问句")
+        if (WeatherTool.looksLikeWeather(text)) return IntentResult(Intent.WEATHER, "命中天气问句")
+        return IntentResult(Intent.CHAT, "无门命中，走聊天")
     }
 }

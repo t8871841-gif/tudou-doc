@@ -24,6 +24,8 @@ import com.jarvis.app.skill.SkillItem
 import com.jarvis.app.skill.SkillRunner
 import com.jarvis.app.skill.SkillResumeState
 import com.jarvis.app.skill.SkillService
+import com.jarvis.app.task.TaskRouter
+import com.jarvis.app.task.TaskRouter.Intent
 import com.jarvis.app.tts.EdgeTts
 import com.jarvis.app.tts.TtsRouter
 import com.jarvis.app.vision.ScreenVisionAgent
@@ -298,8 +300,6 @@ object JarvisAgent {
     }
 
     // 三期新增：两类问法在进 GLM 聊天之前先分流到视觉看屏通道。
-    private val TAP_INTENT = Regex("^(帮我)?点(一下|击)?\\s*(.+)$")
-    private val SCREEN_QUESTION = Regex("(屏幕上|这上面|这是什么|这是啥|这个(按钮|图标|东西)|这上边)")
     // 发信息缺收件人见 TaskRouter.isBareSend/isBareSendQuestion（框架第 2 步收敛）：
     // 以“发信息/发消息/发微信/发短信”开头、却没写给谁的句式。任务句式都要求
     // 收件人或动作词，这种裸发句式命中不了，掉进闲聊会被模型鹦鹉学舌（真机：
@@ -422,141 +422,135 @@ object JarvisAgent {
         // 不再掉进大模型被学舌反问（jk-v12 真机反馈）。注意：speak 必须显式传参，
         // 不能写尾随 lambda——尾随 lambda 会被当成最后一个参数 runJs，导致 speak 缺失。
         if (LocalCommands.tryHandle(ctx, text, speak = { reply -> speakReply(ctx, mySeq, reply) }, runJs = onRunHudJs)) return
-        // 行程规划阶段 0（2026-11-05）：行程规划任务进规划循环（TripLoop），不走跨应用任务循环。
-        // 规划走 glm-4.7-flash（聊天模型通道），动作是问清信息、出按天排的行程，不是点按屏幕。
-        // 放在任务大脑之前：行程句式不该被当成跨应用任务；
-        // 阶段 2（2026-11-05）：改行程 / 看行程也进 TripLoop（只改已存行程的指定部分、
-        // 或读最新存档）。改行程句式带任务排除：跨应用任务里也可能出现
-        // “第二天改…”（如“在微信上给桑田发信息：第二天改去华山吃饭”），那句必须
-        // 归任务大脑，不能被改行程抢走。
-        // S13：待问问题未答时，只有像回答的下一句（非任务，见 looksLikeTripAnswer）
-        // 才当成回答接着排；问天气/打招呼等无关语句不再被吞，走正常路由。
-        val notTask = !com.jarvis.app.task.TaskRouter.isTaskText(text)
-        val tripHit = com.jarvis.app.task.TripLoop.looksLikeTripTask(text) ||
-            (com.jarvis.app.task.TripLoop.looksLikeTripRevision(text) &&
-                com.jarvis.app.task.TripLoop.hasSavedTrip(ctx) && notTask) ||
-            (com.jarvis.app.task.TripLoop.looksLikeTripView(text) &&
-                com.jarvis.app.task.TripLoop.hasSavedTrip(ctx) && notTask) ||
-            (com.jarvis.app.task.TripLoop.hasPendingQuestion(ctx) && notTask && com.jarvis.app.task.TripLoop.looksLikeTripAnswer(text))
-        if (tripHit) {
-            setState(ctx, "thinking")
-            AuditLog.append(ctx, "任务路由", text, "命中行程规划句式，进规划循环")
-            com.jarvis.app.task.TripLoop.run(ctx, text, isAlive = { mySeq == genSeq }) { reply ->
-                speakReply(ctx, mySeq, reply)
+        // 阶段 1：单次意图判定——每句话只判定一次意图（TaskRouter.classify），
+        // 判定结果驱动现有各处理分支；分支本身原样不动，只换分发方式。
+        // 顺序与原 if-return 链一致：本地指令 → 行程 → 任务 → 裸发反问 → 技能 →
+        // 点按 → 看屏 → 天气 → 聊天。分类结果写进审计日志（原句、意图、依据）。
+        val result = TaskRouter.classify(text, ctx, skill != null)
+        AuditLog.append(ctx, "意图判定", text, "${result.intent}：${result.evidence}")
+        when (result.intent) {
+            Intent.TRIP_TASK, Intent.TRIP_REVISION, Intent.TRIP_VIEW, Intent.TRIP_ANSWER -> {
+                // 行程规划阶段 0（2026-11-05）：行程规划任务进规划循环（TripLoop），不走跨应用任务循环。
+                // 规划走 glm-4.7-flash（聊天模型通道），动作是问清信息、出按天排的行程，不是点按屏幕。
+                // 放在任务大脑之前：行程句式不该被当成跨应用任务；
+                // 阶段 2（2026-11-05）：改行程 / 看行程也进 TripLoop（只改已存行程的指定部分、
+                // 或读最新存档）。改行程句式带任务排除：跨应用任务里也可能出现
+                // “第二天改…”（如“在微信上给桑田发信息：第二天改去华山吃饭”），那句必须
+                // 归任务大脑，不能被改行程抢走。
+                // S13：待问问题未答时，只有像回答的下一句（非任务，见 looksLikeTripAnswer）
+                // 才当成回答接着排；问天气/打招呼等无关语句不再被吞，走正常路由。
+                setState(ctx, "thinking")
+                AuditLog.append(ctx, "任务路由", text, "命中行程规划句式，进规划循环")
+                com.jarvis.app.task.TripLoop.run(ctx, text, isAlive = { mySeq == genSeq }) { reply ->
+                    speakReply(ctx, mySeq, reply)
+                }
             }
-            return
-        }
-        // 批九：多步跨应用任务句式（「在微信上给桑田发信息：…」）进任务大脑
-        // （LocalBrain + JarvisDispatcher，见 brain/BrainRunner）。放在技能之后、
-        // TAP_INTENT 之前：技能匹配在上层已对任务句式让行（见 submitText 处），
-        // 到这里 skill 必为 null；单步「点一下X」仍归下面的 TAP_INTENT。
-        // jk-v14 的失败正是这类句式一条意图都没命中、掉进聊天被模型复述。
-        // 以点带面（2026-12-02）：请求句式（查短信、看日程、开手电、电量多少…）
-        // 也进任务大脑——大脑手里有全部 165 个工具，用不上的直接回答；
-        // 只认窄任务口径的旧门会让这些话掉进纯聊天、聊天又没有工具。
-        if (com.jarvis.app.task.TaskRouter.isTaskText(text) ||
-            com.jarvis.app.task.TaskRouter.looksLikeRequest(text)
-        ) {
-            setState(ctx, "thinking")
-            AuditLog.append(ctx, "任务路由", text, "命中任务句式/请求句式，进任务大脑（LocalBrain）")
-            com.jarvis.app.brain.BrainRunner.runTask(
-                ctx, text, isAlive = { mySeq == genSeq },
-                // 任务期逐步骤推 working 状态（与 thinking 区分，球转速另有一档），
-                // 每步的 onProgress 叙述既推状态也推气泡，不断线。
-                onProgress = { prog ->
-                    if (mySeq == genSeq) {
-                        setState(ctx, OrbController.STATE_WORKING)
-                        OrbController.showBubble(prog)
+            Intent.TASK -> {
+                // 批九：多步跨应用任务句式（「在微信上给桑田发信息：…」）进任务大脑
+                // （LocalBrain + JarvisDispatcher，见 brain/BrainRunner）。放在技能之后、
+                // TAP_INTENT 之前：技能匹配在上层已对任务句式让行（见 submitText 处），
+                // 到这里 skill 必为 null；单步「点一下X」仍归下面的 TAP_INTENT。
+                // jk-v14 的失败正是这类句式一条意图都没命中、掉进聊天被模型复述。
+                // 以点带面（2026-12-02）：请求句式（查短信、看日程、开手电、电量多少…）
+                // 也进任务大脑——大脑手里有全部 165 个工具，用不上的直接回答；
+                // 只认窄任务口径的旧门会让这些话掉进纯聊天、聊天又没有工具。
+                setState(ctx, "thinking")
+                AuditLog.append(ctx, "任务路由", text, "命中任务句式/请求句式，进任务大脑（LocalBrain）")
+                com.jarvis.app.brain.BrainRunner.runTask(
+                    ctx, text, isAlive = { mySeq == genSeq },
+                    // 任务期逐步骤推 working 状态（与 thinking 区分，球转速另有一档），
+                    // 每步的 onProgress 叙述既推状态也推气泡，不断线。
+                    onProgress = { prog ->
+                        if (mySeq == genSeq) {
+                            setState(ctx, OrbController.STATE_WORKING)
+                            OrbController.showBubble(prog)
+                        }
+                    }
+                ) { reply ->
+                    speakReply(ctx, mySeq, reply)
+                }
+            }
+            Intent.BARE_SEND -> {
+                // 发信息缺收件人：先反问，不当闲聊回掉（规则见 TaskRouter.isBareSend）。
+                // 带给/向/跟的不拦：收件人可能写在动词后面（如“发信息给老婆”），
+                // 那是任务句式词序没覆盖的另一缺口，不在这里错问。
+                AuditLog.append(ctx, "任务路由", text, "发信息缺收件人，反问")
+                speakReply(ctx, mySeq, "发给谁？你说个名字，我就帮你发。")
+            }
+            Intent.SKILL -> {
+                // 分类为 SKILL 当且仅当 skill 非空（classify 的 hasSkill 参数即 skill != null）。
+                check(skill != null) { "分类为 SKILL 时 skill 必非空" }
+                setState(ctx, "thinking")
+                runSkillFromStart(ctx, mySeq, skill)
+            }
+            Intent.TAP -> {
+                // 目标从同一正则再取一次（分类器只给意图，不传目标；纯正则重算，结果一致）。
+                val target = TaskRouter.TAP_INTENT.find(text)!!.groupValues[3].trim()
+                setState(ctx, "thinking")
+                ScreenVisionAgent.locateAndTap(ctx, target, "语音指令：点击$target") { ok, detail ->
+                    if (mySeq != genSeq) return@locateAndTap
+                    speakReply(ctx, mySeq, if (ok) "好的，点了" else "没点成：$detail")
+                }
+            }
+            Intent.SCREEN -> {
+                setState(ctx, "thinking")
+                ScreenVisionAgent.describeScreen(ctx, text,
+                    onResult = { answer -> if (mySeq == genSeq) speakReply(ctx, mySeq, answer) },
+                    onError = { msg -> if (mySeq == genSeq) speakReply(ctx, mySeq, "看屏失败：$msg") }
+                )
+            }
+            Intent.WEATHER -> {
+                // 批十：天气走真数据工具（Open-Meteo），不进任何模型——防编造的第一道闸。
+                setState(ctx, "thinking")
+                val city = WeatherTool.extractCity(text) ?: JarvisPrefs.getWeatherCity(ctx)
+                WeatherTool.fetch(city, tomorrow = text.contains("明天")) { answer ->
+                    main.post {
+                        if (mySeq != genSeq) return@post
+                        speakReply(ctx, mySeq, answer ?: "天气没查到，可能是网络不通，你再试一次")
                     }
                 }
-            ) { reply ->
-                speakReply(ctx, mySeq, reply)
             }
-            return
-        }
-        // 发信息缺收件人：先反问，不当闲聊回掉（规则见 TaskRouter.isBareSend）。
-        // 带给/向/跟的不拦：收件人可能写在动词后面（如“发信息给老婆”），
-        // 那是任务句式词序没覆盖的另一缺口，不在这里错问。
-        if (com.jarvis.app.task.TaskRouter.isBareSend(text) && !com.jarvis.app.task.TaskRouter.isBareSendQuestion(text) &&
-            !text.contains("给") && !text.contains("向") && !text.contains("跟")
-        ) {
-            AuditLog.append(ctx, "任务路由", text, "发信息缺收件人，反问")
-            speakReply(ctx, mySeq, "发给谁？你说个名字，我就帮你发。")
-            return
-        }
-        if (skill != null) {
-            setState(ctx, "thinking")
-            runSkillFromStart(ctx, mySeq, skill)
-            return
-        }
-        val tapMatch = TAP_INTENT.find(text)
-        if (tapMatch != null && tapMatch.groupValues[3].isNotBlank()) {
-            val target = tapMatch.groupValues[3].trim()
-            setState(ctx, "thinking")
-            ScreenVisionAgent.locateAndTap(ctx, target, "语音指令：点击$target") { ok, detail ->
-                if (mySeq != genSeq) return@locateAndTap
-                speakReply(ctx, mySeq, if (ok) "好的，点了" else "没点成：$detail")
-            }
-            return
-        }
-        if (SCREEN_QUESTION.containsMatchIn(text)) {
-            setState(ctx, "thinking")
-            ScreenVisionAgent.describeScreen(ctx, text,
-                onResult = { answer -> if (mySeq == genSeq) speakReply(ctx, mySeq, answer) },
-                onError = { msg -> if (mySeq == genSeq) speakReply(ctx, mySeq, "看屏失败：$msg") }
-            )
-            return
-        }
-        // 批十：天气走真数据工具（Open-Meteo），不进任何模型——防编造的第一道闸。
-        if (WeatherTool.looksLikeWeather(text)) {
-            setState(ctx, "thinking")
-            val city = WeatherTool.extractCity(text) ?: JarvisPrefs.getWeatherCity(ctx)
-            WeatherTool.fetch(city, tomorrow = text.contains("明天")) { answer ->
-                main.post {
-                    if (mySeq != genSeq) return@post
-                    speakReply(ctx, mySeq, answer ?: "天气没查到，可能是网络不通，你再试一次")
+            Intent.CHAT -> {
+                // 问答路由（批五原版 + 批十调配 + 第二梯队批六再调配）：「智能调配」开时——
+                // net/ChatRouter 综合内容/网络/电量/隐私信号判定本地优先还是云端优先；
+                // 调配关或本地没就绪 → 云端优先、云端失败再用本地兜底。本地现在会带一份精简版
+                // 记忆（见 MemoryService.getInjectableMemories 的 topN 参数），不再是完全空着问。
+                setState(ctx, "thinking")
+                // 附件（2026-11-14）：语音提问也带附件。图片走视觉，文本拼进问题；只走云端，不走本地小模型。
+                val attachImage = AttachStore.imageB64
+                val attachText = AttachStore.text
+                val attachName = AttachStore.name
+                if (attachImage != null) {
+                    AttachStore.clear()
+                    CustomClient.askVision(ctx, text, attachImage,
+                        onResult = { answer -> if (mySeq == genSeq) speakReply(ctx, mySeq, answer) },
+                        onError = { msg -> if (mySeq == genSeq) speakReply(ctx, mySeq, "看图失败：$msg") })
+                    return
                 }
-            }
-            return
-        }
-        // 问答路由（批五原版 + 批十调配 + 第二梯队批六再调配）：「智能调配」开时——
-        // net/ChatRouter 综合内容/网络/电量/隐私信号判定本地优先还是云端优先；
-        // 调配关或本地没就绪 → 云端优先、云端失败再用本地兜底。本地现在会带一份精简版
-        // 记忆（见 MemoryService.getInjectableMemories 的 topN 参数），不再是完全空着问。
-        setState(ctx, "thinking")
-        // 附件（2026-11-14）：语音提问也带附件。图片走视觉，文本拼进问题；只走云端，不走本地小模型。
-        val attachImage = AttachStore.imageB64
-        val attachText = AttachStore.text
-        val attachName = AttachStore.name
-        if (attachImage != null) {
-            AttachStore.clear()
-            CustomClient.askVision(ctx, text, attachImage,
-                onResult = { answer -> if (mySeq == genSeq) speakReply(ctx, mySeq, answer) },
-                onError = { msg -> if (mySeq == genSeq) speakReply(ctx, mySeq, "看图失败：$msg") })
-            return
-        }
-        if (attachText != null) {
-            AttachStore.clear()
-            askCustom(ctx, mySeq, "附件《${attachName}》的内容如下：\n$attachText\n\n问题：$text", memoryContext, localTried = false)
-            return
-        }
-        val localReady = JarvisPrefs.isLocalLlmEnabled(ctx) && LocalLlm.isReady(ctx)
-        if (localReady && JarvisPrefs.isLocalLlmPrefer(ctx) && !ChatRouter.cloudFirst(ctx, text)) {
-            scope.launch {
-                // 本地模型上下文预算小，只要 Top-2 条最相关的，不是云端那份 Top-8。
-                val localMem = MemoryService.getInjectableMemories(ctx, text, topN = 2)
-                val local = LocalLlm.generate(ctx, text, localMem)
-                if (mySeq != genSeq) return@launch
-                if (!local.isNullOrBlank()) {
-                    // M20/M23：历史与记忆提取已由 speakReply 单落点做，不再这里重复调。
-                    speakReply(ctx, mySeq, local)
-                } else {
-                    askCustom(ctx, mySeq, text, memoryContext, localTried = true)
+                if (attachText != null) {
+                    AttachStore.clear()
+                    askCustom(ctx, mySeq, "附件《${attachName}》的内容如下：\n$attachText\n\n问题：$text", memoryContext, localTried = false)
+                    return
                 }
+                val localReady = JarvisPrefs.isLocalLlmEnabled(ctx) && LocalLlm.isReady(ctx)
+                if (localReady && JarvisPrefs.isLocalLlmPrefer(ctx) && !ChatRouter.cloudFirst(ctx, text)) {
+                    scope.launch {
+                        // 本地模型上下文预算小，只要 Top-2 条最相关的，不是云端那份 Top-8。
+                        val localMem = MemoryService.getInjectableMemories(ctx, text, topN = 2)
+                        val local = LocalLlm.generate(ctx, text, localMem)
+                        if (mySeq != genSeq) return@launch
+                        if (!local.isNullOrBlank()) {
+                            // M20/M23：历史与记忆提取已由 speakReply 单落点做，不再这里重复调。
+                            speakReply(ctx, mySeq, local)
+                        } else {
+                            askCustom(ctx, mySeq, text, memoryContext, localTried = true)
+                        }
+                    }
+                    return
+                }
+                askCustom(ctx, mySeq, text, memoryContext, localTried = false)
             }
-            return
         }
-        askCustom(ctx, mySeq, text, memoryContext, localTried = false)
     }
 
     /**
