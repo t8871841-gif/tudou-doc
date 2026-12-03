@@ -88,13 +88,23 @@ object TripLoop {
      * S13：这句像不像在回答行程待问问题（“去哪、玩几天？”）。
      * JarvisAgent 在 hasPendingQuestion 时先调它：为真才进 TripLoop，
      * 为假走正常路由并不清 pending。启发式：trim 后非空，并且
-     * （匹配天数模式 \d+\s*天，或者（长度 <= 12 字符且不含以下任一词：
+     * （匹配天数模式 \d+\s*天，或者日期句（阶段 3：含日期且含出发/走/去/回，
+     * 阿拉伯与汉字数字都认），或者（长度 <= 12 字符且不含以下任一词：
      * 天气、你好、谢谢、怎么、什么、为什么、谁、哪、吗、呢、吧、啊、哦、嗯、请））。
+     * 日期句只在有待问问题时放宽：两个调用方（classify 的回答门、
+     * runBlocking 的 isAnswer）都以 hasPendingQuestion 把关；防呆靠 notTask
+     * 守卫，不是数字写法——“十二月二号改去华山吃饭”是任务句，回答门直接拦住。
      */
     fun looksLikeTripAnswer(text: String): Boolean {
         val t = text.trim()
         if (t.isEmpty()) return false
         if (Regex("\\d+\\s*天").containsMatchIn(t)) return true
+        val dateNum = "[0-9一二三四五六七八九十]+"
+        if (Regex("$dateNum月$dateNum[号日]").containsMatchIn(t) ||
+            Regex("$dateNum[号日]").containsMatchIn(t)
+        ) {
+            if (t.contains("出发") || t.contains("走") || t.contains("去") || t.contains("回")) return true
+        }
         if (t.length > 12) return false
         val stopWords = listOf(
             "天气", "你好", "谢谢", "怎么", "什么", "为什么",
@@ -114,10 +124,11 @@ object TripLoop {
         return TRIP_VIEW_KEYWORDS.any { t.contains(it) }
     }
 
-    /** 是否存过行程（trips/ 下有没有 .md 文件）。 */
+    /** 是否存过行程（有 JSON 行程计划，或 trips/ 下有旧 .md 文件）。 */
     fun hasSavedTrip(ctx: Context): Boolean {
         return try {
-            tripDir(ctx).listFiles()?.any { it.isFile && it.name.endsWith(".md") } == true
+            TripStore.hasPlan(ctx) ||
+                tripDir(ctx).listFiles()?.any { it.isFile && it.name.endsWith(".md") } == true
         } catch (_: Exception) {
             false
         }
@@ -140,6 +151,7 @@ object TripLoop {
      * M24 改行程锚点、S21 目的地变了另存新文件都用它。
      */
     private fun destinationFromLatestTrip(ctx: Context): String? {
+        TripStore.latestPlanDoc(ctx)?.optString("destination")?.ifBlank { null }?.let { return it }
         val f = latestTripFile(ctx) ?: return null
         return destinationFromFileName(f)
     }
@@ -232,6 +244,13 @@ object TripLoop {
         }
     }
 
+    /** 阶段 3：待问问题（未过期）供大脑注入用；没有返回 null。 */
+    fun pendingSummary(ctx: Context): String? {
+        val p = loadPending(ctx) ?: return null
+        if (p.question.isBlank()) return null
+        return "待问问题：${p.question}（原任务：${p.task}）"
+    }
+
     /**
      * 执行一个行程规划任务。[isAlive] 由调用方给（Agent 的代次检查）；[onReply]
      * 只会被调用一次，内容是给用户的一句结果（行程摘要、追问、或卡在哪的说明）。
@@ -296,18 +315,21 @@ object TripLoop {
                     finalReply = null
                     return
                 }
-                val file = latestTripFile(ctx)
-                if (file == null) {
+                // 阶段 3：单源——优先改 JSON 行程计划；没有 JSON 计划时才读旧 .md。
+                val planDoc = TripStore.latestPlanDoc(ctx)
+                val file = if (planDoc == null) latestTripFile(ctx) else null
+                if (planDoc == null && file == null) {
                     finalReply = "还没存过行程，先说一句「帮我规划去哪玩几天」，排好再改。"
                     AuditLog.append(ctx, "行程规划", "改行程", "没有已存行程")
                     return
                 }
-                val original = try { file.readText() } catch (_: Exception) { "" }
+                val original = planDoc?.let { TripStore.renderPlan(it) }
+                    ?: try { file!!.readText() } catch (_: Exception) { "" }
                 if (original.isBlank()) {
                     finalReply = "行程文件是空的，改不了。你再说一遍想去哪、玩几天，我重新排。"
                     return
                 }
-                AuditLog.append(ctx, "行程规划", "改行程", "${file.name}：$taskText")
+                AuditLog.append(ctx, "行程规划", "改行程", "${planDoc?.optString("id") ?: file!!.name}：$taskText")
                 val editText = "原行程：\n$original\n\n用户要求改：$taskText\n\n现在只输出下一步的一个 JSON 动作。"
                 val editReply = try {
                     askModel(ctx, TRIP_EDIT_PROMPT, editText)
@@ -332,47 +354,94 @@ object TripLoop {
                     finalReply = "模型没给改好的行程，原行程没动。"
                     return
                 }
-                // S21：先写备份、校验通过再覆盖；目的地变了另存新文件，原文件不动。
-                val backupName = file.name + ".bak"
-                try {
-                    File(file.parentFile, backupName).writeText(original)
-                } catch (e: Exception) {
-                    AuditLog.append(ctx, "行程规划", "改行程备份失败", e.message ?: "")
-                }
+                val newDays = editAction.optJSONArray("days")
                 if (!looksLikeValidItinerary(newItinerary)) {
-                    finalReply = "改好的行程看起来不完整（缺按天排的结构或太短），原行程没动，备份在 $backupName。"
+                    finalReply = "改好的行程看起来不完整（缺按天排的结构或太短），原行程没动。"
                     AuditLog.append(ctx, "行程规划", "改行程校验失败", "新行程未通过校验，原文件未动")
                     return
                 }
-                val origDest = destinationFromFileName(file)
+                val origDest = planDoc?.optString("destination")?.ifBlank { null }
+                    ?: file?.let { destinationFromFileName(it) }
                 val newDest = extractNewDestination(taskText)
                 val destChanged = origDest != null && newDest != null && newDest != origDest &&
                     !newItinerary.contains(origDest)
+                if (planDoc != null) {
+                    // JSON 路：修订号 +1、旧版存档；目的地变了也只改字段，不另存新文件。
+                    // days 校验不过时只改散文，不丢整个修改。
+                    var newRev = TripStore.updateLoopPlan(ctx, planDoc, newDays, newItinerary, newDest).first
+                    if (newRev == null && newDays != null) {
+                        AuditLog.append(ctx, "行程规划", "改行程 days 校验失败", "只改散文，days 沿用旧版")
+                        newRev = TripStore.updateLoopPlan(ctx, planDoc, null, newItinerary, newDest).first
+                    }
+                    if (newRev == null) {
+                        finalReply = "行程没改成：写文件失败。原行程没动。"
+                        return
+                    }
+                    AuditLog.append(ctx, "行程规划", "改行程完成", "${planDoc.optString("id")} r$newRev")
+                    val destNote = if (destChanged) "\n目的地改成 $newDest。" else ""
+                    finalReply = if (changeSummary.isNotBlank()) {
+                        "$changeSummary$destNote\n已改好，存在行程计划（${planDoc.optString("id")}，修订号 $newRev）里。改的部分这次没拿高德核实，要核实再说一声。"
+                    } else {
+                        "已改好，存在行程计划（${planDoc.optString("id")}，修订号 $newRev）里。$destNote改的部分这次没拿高德核实，要核实再说一声。"
+                    }
+                    return
+                }
+                // 旧 .md 路（无 JSON 计划时）：拿到合法 days 就转存成 JSON 计划，.md 留作备份；否则沿用旧的 .md 改法。
+                if (newDays != null) {
+                    val (planId, planErr) = TripStore.saveLoopPlan(
+                        ctx, newDest ?: origDest ?: "行程", "新乡", "", newDays, newItinerary, emptyList(), emptyList()
+                    )
+                    if (planId != null) {
+                        AuditLog.append(ctx, "行程规划", "改行程完成（转 JSON）", planId)
+                        finalReply = if (changeSummary.isNotBlank()) {
+                            "$changeSummary\n已改好，并转存为行程计划（$planId）；旧 .md 文件留着没删。改的部分这次没拿高德核实，要核实再说一声。"
+                        } else {
+                            "已改好，并转存为行程计划（$planId）；旧 .md 文件留着没删。改的部分这次没拿高德核实，要核实再说一声。"
+                        }
+                        return
+                    }
+                    AuditLog.append(ctx, "行程规划", "改行程转 JSON 失败", planErr ?: "")
+                }
+                // S21：先写备份、校验通过再覆盖；目的地变了另存新文件，原文件不动。
+                // 到这里 planDoc 为 null，file 一定非空（开头已判空）；写明 !!，不靠编译器推断。
+                val backupName = file!!.name + ".bak"
+                try {
+                    File(file!!.parentFile, backupName).writeText(original)
+                } catch (e: Exception) {
+                    AuditLog.append(ctx, "行程规划", "改行程备份失败", e.message ?: "")
+                }
                 if (destChanged) {
                     val newName = saveItinerary(ctx, newDest ?: "", newItinerary)
                     AuditLog.append(ctx, "行程规划", "改行程完成（另存）", newName)
                     finalReply = if (changeSummary.isNotBlank()) {
-                        "$changeSummary\n目的地改成 $newDest，已另存为新文件（$newName），原文件（${file.name}）没动。改的部分这次没拿高德核实，要核实再说一声。"
+                        "$changeSummary\n目的地改成 $newDest，已另存为新文件（$newName），原文件（${file!!.name}）没动。改的部分这次没拿高德核实，要核实再说一声。"
                     } else {
-                        "目的地改成 $newDest，已另存为新文件（$newName），原文件（${file.name}）没动。改的部分这次没拿高德核实，要核实再说一声。"
+                        "目的地改成 $newDest，已另存为新文件（$newName），原文件（${file!!.name}）没动。改的部分这次没拿高德核实，要核实再说一声。"
                     }
                     return
                 }
                 try {
-                    file.writeText(newItinerary)
+                    file!!.writeText(newItinerary)
                 } catch (e: Exception) {
                     finalReply = "改好的行程存文件失败：${e.message}，原行程没动，备份在 $backupName。"
                     return
                 }
-                AuditLog.append(ctx, "行程规划", "改行程完成", file.name)
+                AuditLog.append(ctx, "行程规划", "改行程完成", file!!.name)
                 finalReply = if (changeSummary.isNotBlank()) {
-                    "$changeSummary\n已改好，存在原文件（${file.name}）里，备份在 $backupName。改的部分这次没拿高德核实，要核实再说一声。"
+                    "$changeSummary\n已改好，存在原文件（${file!!.name}）里，备份在 $backupName。改的部分这次没拿高德核实，要核实再说一声。"
                 } else {
-                    "已改好，存在原文件（${file.name}）里，备份在 $backupName。改的部分这次没拿高德核实，要核实再说一声。"
+                    "已改好，存在原文件（${file!!.name}）里，备份在 $backupName。改的部分这次没拿高德核实，要核实再说一声。"
                 }
                 return
             }
             if (isView) {
+                // 阶段 3：单源——优先读 JSON 行程计划；没有才读旧 .md。
+                val planDoc = TripStore.latestPlanDoc(ctx)
+                if (planDoc != null) {
+                    AuditLog.append(ctx, "行程规划", "看行程", planDoc.optString("id"))
+                    finalReply = "最近的行程是${TripStore.planHeadlines(planDoc)}"
+                    return
+                }
                 val file = latestTripFile(ctx)
                 if (file == null) {
                     finalReply = "还没存过行程，先说一句「帮我规划去哪玩几天」，排好再看。"
@@ -462,10 +531,15 @@ object TripLoop {
                         val itinerary = action.optString("itinerary").ifBlank { summary }
                         val places = extractStringList(action.optJSONArray("places"))
                         val legs = extractStringList(action.optJSONArray("legs"))
+                        val days = action.optJSONArray("days")
+                        val departure = action.optString("departure").ifBlank { "新乡" }
+                        val departureTime = action.optString("departureTime")
                         // 阶段 1：拿高德核实地点和路线，再按核实结果改行程；核实不到就原样存。
                         val revised = verifyAndRevise(ctx, dest, summary, itinerary, places, legs) { alive() }
                         val finalSummary = revised?.first ?: summary
                         var finalItinerary = revised?.second ?: itinerary
+                        // 阶段 3：核实改过的 days 优先，没有就沿用规划时的 days。
+                        val finalDays = revised?.third ?: days
                         // S18：超量截断要明说——行程文件里标注未核实，回复里告诉用户只核了前 N 个。
                         val droppedPlaces = places.drop(10)
                         val droppedLegs = legs.drop(8)
@@ -481,9 +555,22 @@ object TripLoop {
                                 minOf(places.size, 10)
                             } 个地点 / 前 ${minOf(legs.size, 8)} 段路线；${bits.joinToString("；")}"
                         }
-                        val saved = saveItinerary(ctx, dest, finalItinerary)
-                        history += "第 $step 步：done — 已存 $saved"
-                        AuditLog.append(ctx, "行程规划", "done", saved)
+                        // 阶段 3：单源——先写 JSON 行程计划；模型没给 days 或校验不过时，
+                        // 退回 .md 存全文并在回复里明说原因（不丢行程）。
+                        val (planId, planErr) = TripStore.saveLoopPlan(
+                            ctx, dest, departure, departureTime, finalDays, finalItinerary, places, legs
+                        )
+                        val savedNote: String
+                        if (planId != null) {
+                            savedNote = "行程计划已存好（$planId）"
+                            history += "第 $step 步：done — 已存行程计划 $planId"
+                            AuditLog.append(ctx, "行程规划", "done", planId)
+                        } else {
+                            val mdName = saveItinerary(ctx, dest, finalItinerary)
+                            savedNote = "行程全文已存好（$mdName）"
+                            history += "第 $step 步：done — JSON 存入失败（$planErr），已存 .md $mdName"
+                            AuditLog.append(ctx, "行程规划", "done（.md 兜底）", "$mdName：$planErr")
+                        }
                         // S22：模型漏给 places/legs 时不明说用户会默认已核过——回复里写清楚这次没核实。
                         // S18：核实成功时也要告诉用户只核了前 N 个。
                         val verifyNote = when {
@@ -496,9 +583,10 @@ object TripLoop {
                             else -> ""
                         }
                         finalReply = if (finalSummary.isNotBlank()) {
-                            "$finalSummary$verifyNote\n行程全文已存好（$saved），要看全文、改哪天，随时说。"
+                            "$finalSummary$verifyNote\n$savedNote，要看全文、改哪天，随时说。" +
+                                (if (planId == null) "\n（这次没存成结构化行程：$planErr）" else "")
                         } else {
-                            "行程排好了，全文已存好（$saved），要看全文、改哪天，随时说。"
+                            "行程排好了，$savedNote，要看全文、改哪天，随时说。"
                         }
                     } else {
                         val reason = action.optString("reason").ifEmpty { "排不出来" }
@@ -634,7 +722,8 @@ object TripLoop {
     // ---------- 阶段 1：高德核实 ----------
 
     /**
-     * 拿高德核实地点和路线，再按核实结果改行程。返回改好的（summary，itinerary），
+     * 拿高德核实地点和路线，再按核实结果改行程。返回改好的（summary，itinerary，days），
+     * days 是改行程模型给的结构化天数（没给就是 null，调用方沿用规划时的 days）；
      * 核实不到或改不下去返回 null——调用方原样存，不卡住行程。
      * 全程 fail-soft：核实子任务超时、没开无障碍、改行程问模型失败，都只记
      * 一笔审计，不拦着出结果。
@@ -642,7 +731,7 @@ object TripLoop {
     private fun verifyAndRevise(
         ctx: Context, dest: String, summary: String, itinerary: String,
         places: List<String>, legs: List<String>, isAliveFn: () -> Boolean
-    ): Pair<String, String>? {
+    ): Triple<String, String, org.json.JSONArray?>? {
         if (places.isEmpty() && legs.isEmpty()) {
             AuditLog.append(ctx, "行程规划", "核实跳过", "模型没给地点和路线，没什么可核实的")
             return null
@@ -699,7 +788,7 @@ object TripLoop {
         val newSummary = action.optString("summary").ifBlank { summary }
         val newItinerary = action.optString("itinerary").ifBlank { itinerary }
         AuditLog.append(ctx, "行程规划", "核实改行程", "已按高德结果改")
-        return newSummary to newItinerary
+        return Triple(newSummary, newItinerary, action.optJSONArray("days"))
     }
 
     /** S17：核验失败串（超时 / 被打断 / 没返回结果 / 停在某一步）——不是高德事实。 */
@@ -810,7 +899,9 @@ object TripLoop {
             "1. {\"action\":\"ask\",\"question\":\"问题\"}：关键信息缺了才问，一次只问一个问题。" +
             "只问目的地或天数这两样关键的；人数、预算、想玩什么不用问，按默认来（2 个人、中等预算、经典景点），" +
             "在行程里把假设写清楚。\n" +
-            "2. {\"action\":\"done\",\"destination\":\"目的地\",\"summary\":\"简短口头版\",\"itinerary\":\"完整行程\",\"places\":[\"地点1\",\"地点2\"],\"legs\":[\"A到B\",\"C到D\"]}：行程排好了。" +
+            "2. {\"action\":\"done\",\"destination\":\"目的地\",\"summary\":\"简短口头版\",\"itinerary\":\"完整行程\",\"days\":[{\"date\":\"yyyy-MM-dd\",\"stops\":[{\"start\":\"HH:mm\",\"minutes\":120,\"title\":\"地点\"}]}],\"places\":[\"地点1\",\"地点2\"],\"legs\":[\"A到B\",\"C到D\"],\"departure\":\"出发地\",\"departureTime\":\"HH:mm\"}：行程排好了。" +
+            "days 是按天排的结构化行程，跟 itinerary 里的每天对得上；日期按今天往后推，别编过去的日期；" +
+            "departureTime 是出发时间（用户说了才填，没说就空着），departure 是出发地（没说就是新乡）。" +
             "summary 是念给用户听的短版（几天、每天一句话，不超过 100 字）；itinerary 是完整行程（Markdown，" +
             "按天排：每天上午/下午/晚上去哪、先后顺序、每个地方大概待多久、两地之间怎么走、大概吃什么）。\n" +
             "只写有名的地方，别编具体的饭馆名、酒店名；不确定的地方宁可不写；每天排 2 到 4 个景点，别赶；" +
@@ -829,7 +920,8 @@ object TripLoop {
         private const val TRIP_REVISE_PROMPT = "你是一个行程规划助手，正在按高德地图的核实结果修改一份行程。" +
             "输入是原行程 + 高德核实结果（每个地方存不存在、地址；每段路的距离和时间）。" +
             "你每次只输出一个 JSON 动作，不要任何其他文字。可用动作：\n" +
-            "1. {\"action\":\"done\",\"destination\":\"目的地\",\"summary\":\"简短口头版\",\"itinerary\":\"修改后的完整行程\"}：改好了。\n" +
+            "1. {\"action\":\"done\",\"destination\":\"目的地\",\"summary\":\"简短口头版\",\"itinerary\":\"修改后的完整行程\",\"days\":[{\"date\":\"yyyy-MM-dd\",\"stops\":[{\"start\":\"HH:mm\",\"minutes\":120,\"title\":\"地点\"}]}]}：改好了。\n" +
+            "days 是改后的完整天数，跟 itinerary 对得上；核实删掉的地方从 days 里也删掉，时间按高德给的改。\n" +
             "2. {\"action\":\"fail\",\"reason\":\"原因\"}：核实结果太乱、改不下去。\n" +
             "规则：高德说不存在的地方，从行程里删掉（在 summary 里说删了哪个）；" +
             "高德给的距离和时间是实的，按它改每天的顺序和每个地方待多久；" +
@@ -844,7 +936,9 @@ object TripLoop {
         private const val TRIP_EDIT_PROMPT = "你是一个行程规划助手，正在按用户的要求修改一份已有的行程。" +
             "输入是原行程 + 用户的修改要求。" +
             "你每次只输出一个 JSON 动作，不要任何其他文字。可用动作：\n" +
-            "1. {\"action\":\"done\",\"summary\":\"改了什么（短版，不超过 100 字）\",\"itinerary\":\"修改后的完整行程\"}：改好了。\n" +
+            "1. {\"action\":\"done\",\"summary\":\"改了什么（短版，不超过 100 字）\",\"itinerary\":\"修改后的完整行程\",\"days\":[{\"date\":\"yyyy-MM-dd\",\"stops\":[{\"start\":\"HH:mm\",\"minutes\":120,\"title\":\"地点\"}]}]}：改好了。\n" +
+            "days 是改后的完整天数，跟 itinerary 对得上；只改用户说的那部分对应的天，其他天原样照抄；" +
+            "不知道具体时间的 stop 就按原行程的时间写，别编。\n" +
             "2. {\"action\":\"fail\",\"reason\":\"原因\"}：改不了（比如要求不清楚、跟原行程对不上）。\n" +
             "规则：只改用户说的那部分，其他地方一字不动；用户说改第几天，就只动那一天；" +
             "新加的地方只写有名的地方，别编饭馆名、酒店名；改完的行程每天还是 2 到 4 个景点，别赶；" +

@@ -7,6 +7,7 @@ import com.jarvis.app.net.DeepSeekLlmClient as LlmClient
 import com.jarvis.app.net.LlmHttpException
 import com.jarvis.app.net.ToolSchemas
 import com.jarvis.app.task.AppKnowledge
+import com.jarvis.app.task.TripStore
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -1400,13 +1401,19 @@ class LocalBrain(
      * 所以 persona 恒为空（withPersona 为空时不加 §12）；场景那半句还在，
      * 走 JarvisBrain.activeScene（目前恒为 null，接上是另外一件事）。
      */
-    private fun systemPrompt(): String = LocalPrompt.withPersona(
-        "",
-        JarvisBrain.activeScene(appContext),
-        // 第 111 批：工具审批摘要（DENY/ASK 的工具名）——reseatPersona() 每轮
-        // 比对整串，设置改了下一轮就生效，只丢一次前缀缓存（与场景切换同款）。
-        ToolApproval.promptSummary(appContext),
-    )
+    private fun systemPrompt(): String {
+        val base = LocalPrompt.withPersona(
+            "",
+            JarvisBrain.activeScene(appContext),
+            // 第 111 批：工具审批摘要（DENY/ASK 的工具名）——reseatPersona() 每轮
+            // 比对整串，设置改了下一轮就生效，只丢一次前缀缓存（与场景切换同款）。
+            ToolApproval.promptSummary(appContext),
+        )
+        // 阶段 3：最新行程摘要 + 待问问题（有才有）；行程变了下一轮就生效，
+        // 只丢一次前缀缓存（与审批摘要同款）。
+        val trip = TripStore.promptSection(appContext)
+        return if (trip.isBlank()) base else "$base\n\n$trip"
+    }
 
     /**
      * The scene changed mid-conversation; make the model read as that one

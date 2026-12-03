@@ -448,6 +448,12 @@ The user controls each tool there: AUTO (call freely), ASK (ask them in chat fir
 
 After reading mail, SMS, memos or calendar events, answer with a short summary — who it is from, what it is about, what needs doing — and do not paste the raw message, mail or memo text unless the user explicitly asks for the full text. A daily brief is the same: one short summary grouped by what needs action, what is scheduled, what changed, and the next step — raw content only on request.
 """.trimIndent()
+        // §16 与 §15 同款常数：行程单源的静态对应关系（动态摘要在 systemPrompt 里另附）。
+        out += "\n\n" + """
+### 16. Trips live in one place
+
+Travel plans are stored as JSON in travel_plans/<id>.json, one file per trip — that file is the plan. Read it with travel_plan_read before changing it, update it with travel_plan_update (with the current revision number), create a new one with travel_plan_create, extend it with travel_plan_append_days. If a plan already exists for the trip the user is talking about, read and update it — do not create a second plan for the same trip. trips/*.md files are the old format: read-only legacy, never write a new one. The live summary (if any) is appended below as "Current trip".
+""".trimIndent()
         return out
     }
 }

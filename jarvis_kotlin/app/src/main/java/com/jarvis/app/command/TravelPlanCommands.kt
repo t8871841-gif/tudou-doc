@@ -36,8 +36,8 @@ object TravelPlanCommands {
     private fun validId(id: String): Boolean =
         id.matches(Regex("^[a-z0-9][a-z0-9-]*$"))
 
-    /** 名字/目的地转 id：小写、空白变连字符、去掉非法字符；转出来是空的返回 null。 */
-    private fun slugify(name: String): String? {
+    /** 名字/目的地转 id：小写、空白变连字符、去掉非法字符；转出来是空的返回 null。阶段 3：TripStore 共用同一套转法。 */
+    fun slugify(name: String): String? {
         val s = name.trim().lowercase(Locale.US)
             .replace(Regex("[\\s_]+"), "-")
             .replace(Regex("[^a-z0-9-]"), "")
@@ -62,8 +62,8 @@ object TravelPlanCommands {
         return true
     }
 
-    /** 校验 days 数组形状：[{date, stops: [{start, minutes, title, kind?, note?}]}]。错了返回原因。 */
-    private fun validateDays(days: JSONArray): String? {
+    /** 校验 days 数组形状：[{date, stops: [{start, minutes, title, kind?, note?}]}]。错了返回原因。阶段 3：TripStore 共用同一套校验。 */
+    fun validateDays(days: JSONArray): String? {
         if (days.length() == 0) return "days 是空的：每天都要有 date 和非空的 stops"
         var prevDate: Long? = null
         for (i in 0 until days.length()) {

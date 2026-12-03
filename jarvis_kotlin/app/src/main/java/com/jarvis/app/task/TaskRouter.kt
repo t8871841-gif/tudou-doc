@@ -298,8 +298,9 @@ object TaskRouter {
 
     fun classify(text: String, ctx: Context, hasSkill: Boolean): IntentResult {
         val notTask = !isTaskText(text)
-        // 行程四门（顺序与原 || 链一致；第一门无 notTask 守卫，保持现状，见审查包 §4 第 13 条）。
-        if (TripLoop.looksLikeTripTask(text)) return IntentResult(Intent.TRIP_TASK, "命中行程规划句式")
+        // 行程四门（顺序与原 || 链一致；阶段 3：第一门补上 notTask 守卫，与后三道对齐——
+        // “帮我规划一下，再在微信上给张三发个消息”这类跨应用任务句不再被行程门截走，见审查包 §4 第 13 条 (a)）。
+        if (TripLoop.looksLikeTripTask(text) && notTask) return IntentResult(Intent.TRIP_TASK, "命中行程规划句式")
         if (TripLoop.looksLikeTripRevision(text) && TripLoop.hasSavedTrip(ctx) && notTask)
             return IntentResult(Intent.TRIP_REVISION, "命中改行程句式且有已存行程")
         if (TripLoop.looksLikeTripView(text) && TripLoop.hasSavedTrip(ctx) && notTask)
