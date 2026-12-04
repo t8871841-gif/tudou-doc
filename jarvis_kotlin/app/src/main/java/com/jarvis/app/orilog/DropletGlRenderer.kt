@@ -254,6 +254,14 @@ class DropletGlRenderer(private val context: Context) {
         float breatheFactor(float t) {
             return 1.0;
         }
+        // 第 112 批：受力形变的轴向响应——欠阻尼弹簧对单次脉冲的解析解。
+        // t<0（脉冲还没发生）记 0；t>=0 按固有频率 omega、阻尼比 zeta 衰减振荡。
+        // 纯时间的闭式解，不需要片元之间存状态，逐脉冲求和即可叠加多次“轻推”。
+        float kickResponse(float t, float omega, float zeta) {
+            if (t < 0.0) return 0.0;
+            float wd = omega * sqrt(max(1.0 - zeta * zeta, 0.001));
+            return exp(-zeta * omega * t) * cos(wd * t);
+        }
         void main() {
             vec2 fragPx = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
             vec2 c = uCenter + vec2(uDriftX, uDriftY);
@@ -310,8 +318,50 @@ class DropletGlRenderer(private val context: Context) {
             //    换算转满 ±26° 整个量程只要约 2.2–2.5 秒——比现在 vnoise(t*0.3)
             //    隐含的约 3.3 秒快了一截（不是第 61 批那种 3.0Hz 的量级，没有"被电击"
             //    的风险）。频率 0.3→0.4，振幅、中心轴（竖直）都不动。
-            float ellipAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.4 + 13.0);
-            float fastAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.4 + 29.0);
+            // 第 112 批（用户令：照第 111 批调完，受力变形还是不自然）：
+            // 回头看 53→111 批这一串，改的一直是“噪声游走”的振幅/频率，没碰过
+            // 结构本身——vnoise 插值出来的轴角是连续、平滑地到处漂，力学上像
+            // “一直被风吹”，不像“受力”。真实受力形变该是：力是离散的瞬时事件
+            // （重力偏置、表面张力失衡），每次事件之后水滴按自身固有频率做
+            // 阻尼振荡、自己弹回竖直，振荡之间是静（或只剩背景的 0.005 高频抖动），
+            // 不是永远在游走。改成脉冲-阻尼弹簧：泊松过程大约每 0.55 秒一次“轻推”，
+            // 强弱、方向（仍以竖直为主，95 批的偏置不丢）随机，推完用 kickResponse
+            // 自由衰减振荡弹回竖直；固有频率 omega=10（自由振荡周期约 0.63 秒，
+            // 一次半到两次来回就衰减掉）、阻尼比 zeta=0.35（欠阻尼，有弹性但
+            // 不会一直晃）。回看最近 2 个脉冲窗口（k=-2..0）求和即可，衰减后
+            // 更早的贡献可忽略。ellipAngle/fastAngle 用不同哈希种子，保留原来
+            // “慢轴跟快轴方向相近但不完全一致”的层次感。
+            float ellipAngle = 1.5707963;
+            float fastAngle = 1.5707963;
+            {
+                float T0 = 0.55;
+                float omega = 10.0;
+                float zeta = 0.35;
+                float accA = 0.0;
+                float accF = 0.0;
+                for (int k = -2; k <= 0; k++) {
+                    float bucket = floor(uTime / T0) + float(k);
+                    float hA1 = hash1(bucket * 17.17 + 1.0);
+                    float hA2 = hash1(bucket * 31.31 + 2.0);
+                    float hA3 = hash1(bucket * 53.53 + 3.0);
+                    float tImpA = bucket * T0 + hA1 * T0;
+                    float dtA = uTime - tImpA;
+                    float strengthA = 0.5 + 0.5 * hA2;
+                    float biasA = (hA3 - 0.5) * 2.0;
+                    accA += strengthA * biasA * kickResponse(dtA, omega, zeta);
+
+                    float hF1 = hash1(bucket * 19.19 + 11.0);
+                    float hF2 = hash1(bucket * 37.37 + 12.0);
+                    float hF3 = hash1(bucket * 59.59 + 13.0);
+                    float tImpF = bucket * T0 + hF1 * T0;
+                    float dtF = uTime - tImpF;
+                    float strengthF = 0.5 + 0.5 * hF2;
+                    float biasF = (hF3 - 0.5) * 2.0;
+                    accF += strengthF * biasF * kickResponse(dtF, omega, zeta);
+                }
+                ellipAngle += clamp(accA * 0.45, -0.6, 0.6);
+                fastAngle += clamp(accF * 0.45, -0.6, 0.6);
+            }
             // 第 84 批：用户说抖动幅度没有 Orilo 大——30fps 量横向半径，Orilo
             // 206–214px（std 2.35px）、我们卡在 193–194px。振幅 0.01→0.02
             // （约 2%，Orilo 约 1.1–2.3%），轴仍慢的不规则走（61 批修法不动），
@@ -325,8 +375,16 @@ class DropletGlRenderer(private val context: Context) {
             // （0.82 vs 1.09px/帧），起伏主要在 1.5–2.1 秒（轴在转），参考是
             // 0.3 秒快闪。幅度与轴都不动，只把快脉动 3.0→4.5（0.33 秒→0.22 秒
             // 一轮），边缘闪得更快。
-            float ellipAmp = 0.005 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
-            float fastAmp = 0.012 * (2.0 * vnoise(uTime * 2.0 + 9.0) - 1.0);
+            // 第 114 批（幅度我来控制）：修 fastAmp 均值偏置 + 振幅提到参考量级。
+            // 原 fastAmp = 0.012*(2*vnoise-1)，vnoise 均值 0 → 均值 -0.012，
+            // 抵掉慢股 +0.005 不说，还过零翻面（8 秒 10 次、21% 时间近圆）；
+            // 实测参考 l=2 平均 4.74px，模型只有 1.58px。
+            // 改后：慢股 0.005→0.014（0.0084~0.0196，均值 0.014），
+            // 快股改恒正 0.006*(1+vnoise)（0~0.012，均值 0.006，永不过零）。
+            // 两股合计均值约 0.02（约 4px，对上参考），最小约 0.008，
+            // 永不归零、不翻面。频率与轴模型不动（112 批脉冲弹簧已管轴）。
+            float ellipAmp = 0.014 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
+            float fastAmp = 0.006 * (1.0 + vnoise(uTime * 2.0 + 9.0));
             float ellip = 1.0 + ellipAmp * cos(2.0 * (theta - ellipAngle))
                 + fastAmp * cos(2.0 * (theta - fastAngle))
                 + 0.005 * vnoise(uTime * 8.0 + theta * 3.0);
@@ -546,7 +604,14 @@ class DropletGlRenderer(private val context: Context) {
             // 第 79 批：高光长轴 0.45→0.33（参考值）。0.45 太长，沿长轴方向
             // 高光中心离边缘只有 0.20R，边缘处还有峰值 82%，漫出水滴。
             // 参考的长轴 sigma 就是 0.33R。
-            vec2 hlQ = vec2(hlR.x / 0.33, hlR.y / 0.08);
+            // 第 113 批（新录屏 S61204-08345090.mp4 高光区域阈值分割+拟合椭圆）：
+            // 73 批量出来的高光长短比是 0.33/0.12≈2.75；但 75 批把短轴从 0.12
+            // 改到 0.08（配合当时的长轴 0.45）之后，79 批只把长轴改回 0.33，
+            // 短轴忘了跟着改回去，比例变成 0.33/0.08≈4.125，没人发现。这次
+            // 独立测——阈值分割高光亮斑，拟合出来的长短轴比约 2.76，几乎
+            // 精确对上 73 批原始的 2.75，而不是现在代码的 4.125。短轴 0.08→0.12，
+            // 把这个漏改的尾巴补上。
+            vec2 hlQ = vec2(hlR.x / 0.33, hlR.y / 0.12);
             // 第 44 批（DeepSeek 对比）：高光指数从 1.5 放到 1.0，边缘过渡
             // 更柔和，别像 2D 软件里直接画上去的死白块。峰值仍是 1.0，
             // 中心照样顶白 255（参考的高光中心也是纯白），只是边缘化开。
