@@ -264,7 +264,7 @@ class DropletGlRenderer(private val context: Context) {
         }
         // 第 116 批：脉冲的正弦型响应——受力是瞬时事件，位移从 0 平滑升起、
         // 再按弹簧弹回，不像 kickResponse（余弦型，t=0 时就是 1，推的瞬间
-        // 变形会跳变，不丝滑）。峰值约 0.595（omega=10、zeta=0.35 时），
+        // 变形会跳变，不丝滑）。峰值约 0.76（omega=6.0、zeta=0.18 时），
         // 调用方按峰值换算回想要的幅度。
         float kickPulse(float t, float omega, float zeta) {
             if (t < 0.0) return 0.0;
@@ -283,15 +283,29 @@ class DropletGlRenderer(private val context: Context) {
             // （每秒 2-3 次；每秒 1 次像慢动作），推的方向决定变形方向和晃动方向，
             // 推完按弹簧弹回圆形与原位。形变是 l=2 模态，用倍角向量叠加；
             // 中心位移是普通向量。振幅钳在 0.06R，防止多推叠加过大。
+            // 第 118 批（2026-12-04 用户物理课 + 新规矩：先仿真、按量 Orilo 的
+            // 同一把尺子量、数对上再动手）：116 批的问题是节拍器——T0=0.4s 固定桶
+            // + zeta=0.35 重阻尼，每推只剩一个单峰（一个周期后只剩 9.5%），
+            // 每 0.4 秒又推一次，水滴没机会走完衰减，像机器振动。用户教的物理是
+            // 欠阻尼振荡：受力变形后惯性 overshoot、来回晃，每循环幅度小一点，
+            // 水滴不硬、不是一次弹回。改法：T0 1.2s（力稀疏、不规则，桶内 h1 抖动
+            // 使间隔 0–2.4s、均值 1.2s）、omega 6.0（~1Hz，与 Orilo 主峰 0.99Hz
+            // 对齐）、zeta 0.18（轻阻尼，一次力出 3 个渐小循环：8.7→4.9→2.7px，
+            // 每循环约 0.56 倍）。Python 仿真（~/workspace/batch118-sim/sim2.py）
+            // 按 GLSL 原样复现、与 Orilo 同法测量：v2（形变 0.055、晃动 0.20/0.09）
+            // 椭圆度 std 2.55px（Orilo 2.48）、0.5s 窗摆动 0.8–10.0px（Orilo
+            // 2.0–10.25）、中心跨度 36.0/22.1px（Orilo 35/22）、主频 0.88Hz
+            // （Orilo 0.99）、钳制 0%（116 批 0.6%）。116 批仿真对照：主频 1.5Hz、
+            // 摆动最大 18.9px、帧间步进 0.60px（Orilo 0.42），确为机械感来源。
             float defDx = 0.0;
             float defDy = 0.0;
             float swayX = 0.0;
             float swayY = 0.0;
             {
-                float T0 = 0.4;
-                float omega = 10.0;
-                float zeta = 0.35;
-                for (int k = -2; k <= 0; k++) {
+                float T0 = 1.2;
+                float omega = 6.0;
+                float zeta = 0.18;
+                for (int k = -3; k <= 0; k++) {
                     float bucket = floor(uTime / T0) + float(k);
                     float h1 = hash1(bucket * 17.17 + 1.0);
                     float h2 = hash1(bucket * 31.31 + 2.0);
@@ -301,10 +315,10 @@ class DropletGlRenderer(private val context: Context) {
                     float strength = 0.5 + 0.5 * h2;
                     float phi = h3 * 6.2831853;
                     float resp = kickPulse(dt, omega, zeta);
-                    defDx += strength * 0.10 * cos(2.0 * phi) * resp;
-                    defDy += strength * 0.10 * sin(2.0 * phi) * resp;
-                    swayX += strength * 0.14 * cos(phi) * resp;
-                    swayY += strength * 0.06 * sin(phi) * resp;
+                    defDx += strength * 0.055 * cos(2.0 * phi) * resp;
+                    defDy += strength * 0.055 * sin(2.0 * phi) * resp;
+                    swayX += strength * 0.20 * cos(phi) * resp;
+                    swayY += strength * 0.09 * sin(phi) * resp;
                 }
             }
             float tremAmp = min(length(vec2(defDx, defDy)), 0.06);
