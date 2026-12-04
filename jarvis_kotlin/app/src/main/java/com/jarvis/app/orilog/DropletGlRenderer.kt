@@ -545,6 +545,18 @@ class DropletGlRenderer(private val context: Context) {
             // 消失；前沿暗纹先淡（0.6R 起、1.0R 消失）。源点从边缘 1.0R 移到
             // 里面 0.7R（Orilo 环心约 0.7R），让环完整地扫过水滴，不只剩一段弧。
             // 波速 1.45R/s、环宽 0.08+dt*0.3、亮度峰值 0.21 不动。
+            // 第 119 批（2026-12-04 用户令“涟漪现在波太宽了”+ 新规矩）：
+            // 117 批亮纹 FWHM 仿真 41–104px（Orilo 实测亮芯 5–10px）、总带宽
+            // 84–161px（Orilo 30–40px），宽了 3–4 倍。改法：亮纹 σ 起步
+            // 0.017R、增长 0.3→0.01（窄、长得慢）；暗纹 σ 独立 0.025+dt*0.01、
+            // 间距 0.12R→0.04R；亮度加 exp(-0.3*waveR) 渐衰（波形、幅度都衰减，
+            // 用户物理课）。Python 按 GLSL 原样复现亮度剖面
+            // （~/workspace/batch118-sim/ripple_sim.py）：亮芯 FWHM 6–8px、
+            // 总带宽 24–33px、峰值 50→21 亮度渐衰，对上 Orilo（亮芯 5–10px、
+            // 总带 30–40px、峰值 37–55）。折射倾斜系数 0.05→0.01：亮纹收窄后
+            // dWdd 最大值约 4.7 倍，系数不降则倾斜 2.5（n2 归一化坐标）会失真，
+            // 降到 0.01 使最大倾斜仍约 0.5，与 117 批相当。波速 1.45R/s、
+            // 源点 0.7R、窗函数不动。
             vec2 rippleTilt = vec2(0.0);
             float rippleBright = 0.0;
             {
@@ -553,18 +565,20 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 0.0, 15.0);
                 float waveR = 1.45 * dt;
-                float width = 0.08 + dt * 0.3;
+                float width = 0.017 + dt * 0.01;
                 float w = exp(-pow((d - waveR) / width, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.05;
+                rippleTilt += dir * dWdd * 0.01;
                 // 三线：暗-亮-暗（第 117 批：衰减改窗函数——前沿暗纹先淡，
                 // 内侧暗纹跟亮纹同窗；指数衰减 7.0/4.5 已废）。
-                float darkOff = 0.12;
-                float darkW = width * 0.8;
+                // 第 119 批：暗纹 σ 独立（0.025+dt*0.01）、间距 0.04R；
+                // 亮度加 exp(-0.3*waveR) 渐衰。
+                float darkOff = 0.04;
+                float darkW = 0.025 + dt * 0.01;
                 float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.6, 1.0, waveR));
                 float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                rippleBright += w * 0.21 - leadDark * 0.06 - trailDark * 0.08;
+                rippleBright += w * 0.21 * exp(-0.3 * waveR) - leadDark * 0.06 - trailDark * 0.08;
             }
             {
                 vec2 src = vec2(cos(0.785), sin(0.785)) * 0.7;
@@ -572,18 +586,20 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 6.0, 15.0);
                 float waveR = 1.45 * dt;
-                float width = 0.08 + dt * 0.3;
+                float width = 0.017 + dt * 0.01;
                 float w = exp(-pow((d - waveR) / width, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.05;
+                rippleTilt += dir * dWdd * 0.01;
                 // 三线：暗-亮-暗（第 117 批：衰减改窗函数——前沿暗纹先淡，
                 // 内侧暗纹跟亮纹同窗；指数衰减 7.0/4.5 已废）。
-                float darkOff = 0.12;
-                float darkW = width * 0.8;
+                // 第 119 批：暗纹 σ 独立（0.025+dt*0.01）、间距 0.04R；
+                // 亮度加 exp(-0.3*waveR) 渐衰。
+                float darkOff = 0.04;
+                float darkW = 0.025 + dt * 0.01;
                 float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.6, 1.0, waveR));
                 float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                rippleBright += w * 0.21 - leadDark * 0.06 - trailDark * 0.08;
+                rippleBright += w * 0.21 * exp(-0.3 * waveR) - leadDark * 0.06 - trailDark * 0.08;
             }
             {
                 vec2 src = vec2(cos(-2.356), sin(-2.356)) * 0.7;
@@ -591,18 +607,20 @@ class DropletGlRenderer(private val context: Context) {
                 float d = length(toFrag);
                 float dt = mod(uTime - 11.0, 15.0);
                 float waveR = 1.45 * dt;
-                float width = 0.08 + dt * 0.3;
+                float width = 0.017 + dt * 0.01;
                 float w = exp(-pow((d - waveR) / width, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.05;
+                rippleTilt += dir * dWdd * 0.01;
                 // 三线：暗-亮-暗（第 117 批：衰减改窗函数——前沿暗纹先淡，
                 // 内侧暗纹跟亮纹同窗；指数衰减 7.0/4.5 已废）。
-                float darkOff = 0.12;
-                float darkW = width * 0.8;
+                // 第 119 批：暗纹 σ 独立（0.025+dt*0.01）、间距 0.04R；
+                // 亮度加 exp(-0.3*waveR) 渐衰。
+                float darkOff = 0.04;
+                float darkW = 0.025 + dt * 0.01;
                 float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.6, 1.0, waveR));
                 float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                rippleBright += w * 0.21 - leadDark * 0.06 - trailDark * 0.08;
+                rippleBright += w * 0.21 * exp(-0.3 * waveR) - leadDark * 0.06 - trailDark * 0.08;
             }
             vec2 n2r = n2 + rippleTilt;
             float bend = 120.0;
