@@ -38,7 +38,7 @@ class DropletGlRenderer(private val context: Context) {
 
     /** 中心漂移幅度（半径分数），默认 0.05。 */
     @Volatile
-    var driftFrac: Float = 0.05f
+    var driftFrac: Float = 0.0f // 第 116 批：中心漂移改由 shader 里统一脉冲驱动，Kotlin 侧 vnoise 漂移置 0，不再叠加。
 
     // ---- 悬浮球模式（第 83 批，用户令：悬浮球也换成水滴，主水滴的 2/3）----
     // 主界面是整屏不透明：贴图 pass 把 FBO 背景全屏贴出来，水滴采同一份纹理。
@@ -262,12 +262,56 @@ class DropletGlRenderer(private val context: Context) {
             float wd = omega * sqrt(max(1.0 - zeta * zeta, 0.001));
             return exp(-zeta * omega * t) * cos(wd * t);
         }
+        // 第 116 批：脉冲的正弦型响应——受力是瞬时事件，位移从 0 平滑升起、
+        // 再按弹簧弹回，不像 kickResponse（余弦型，t=0 时就是 1，推的瞬间
+        // 变形会跳变，不丝滑）。峰值约 0.595（omega=10、zeta=0.35 时），
+        // 调用方按峰值换算回想要的幅度。
+        float kickPulse(float t, float omega, float zeta) {
+            if (t < 0.0) return 0.0;
+            float wd = omega * sqrt(max(1.0 - zeta * zeta, 0.001));
+            return exp(-zeta * omega * t) * sin(wd * t);
+        }
         void main() {
             vec2 fragPx = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-            vec2 c = uCenter + vec2(uDriftX, uDriftY);
+            float R = uRadius;
+            // 第 116 批（用户令：颤动变形——受力、恢复、方向随机、丝滑、左右上下晃；
+            // 2026-12-04 60fps 对比 Orilo 实测）：Orilo 水滴形状宽高来回翻 ±6-7px
+            // （0.03R）、约 1Hz、大小不变、长轴斜约 40°；中心左右晃 ±15px（0.07R）、
+            // 上下晃 ±8.5px（0.04R）；位置与形状耦合。112 批的脉冲弹簧只管了轴，
+            // 114 批把振幅钉在 +0.02 恒正（错了——参考就是过零翻面的），中心漂移
+            // 还是 vnoise“风吹”。三者改成同一套脉冲：随机方向轻推、约每 0.4 秒一次
+            // （每秒 2-3 次；每秒 1 次像慢动作），推的方向决定变形方向和晃动方向，
+            // 推完按弹簧弹回圆形与原位。形变是 l=2 模态，用倍角向量叠加；
+            // 中心位移是普通向量。振幅钳在 0.06R，防止多推叠加过大。
+            float defDx = 0.0;
+            float defDy = 0.0;
+            float swayX = 0.0;
+            float swayY = 0.0;
+            {
+                float T0 = 0.4;
+                float omega = 10.0;
+                float zeta = 0.35;
+                for (int k = -2; k <= 0; k++) {
+                    float bucket = floor(uTime / T0) + float(k);
+                    float h1 = hash1(bucket * 17.17 + 1.0);
+                    float h2 = hash1(bucket * 31.31 + 2.0);
+                    float h3 = hash1(bucket * 53.53 + 3.0);
+                    float tImp = bucket * T0 + h1 * T0;
+                    float dt = uTime - tImp;
+                    float strength = 0.5 + 0.5 * h2;
+                    float phi = h3 * 6.2831853;
+                    float resp = kickPulse(dt, omega, zeta);
+                    defDx += strength * 0.10 * cos(2.0 * phi) * resp;
+                    defDy += strength * 0.10 * sin(2.0 * phi) * resp;
+                    swayX += strength * 0.14 * cos(phi) * resp;
+                    swayY += strength * 0.06 * sin(phi) * resp;
+                }
+            }
+            float tremAmp = min(length(vec2(defDx, defDy)), 0.06);
+            float tremAngle = 0.5 * atan(defDy, defDx + 1e-6);
+            vec2 c = uCenter + vec2(uDriftX, uDriftY) + vec2(swayX, swayY) * R;
             vec2 local = fragPx - c;
             float dist = length(local);
-            float R = uRadius;
             // 均匀呼吸 × 椭球方向性（第 53 批加，第 54 批加强）：半径随时间抖
             // （值噪声，呼吸那一半）+ 随角度调制（cos2θ，l=2 椭球模态，
             // 一轴拉长、一轴收缩）。theta 是屏幕角（0°=右、90°=下），
@@ -331,37 +375,9 @@ class DropletGlRenderer(private val context: Context) {
             // 不会一直晃）。回看最近 2 个脉冲窗口（k=-2..0）求和即可，衰减后
             // 更早的贡献可忽略。ellipAngle/fastAngle 用不同哈希种子，保留原来
             // “慢轴跟快轴方向相近但不完全一致”的层次感。
-            float ellipAngle = 1.5707963;
-            float fastAngle = 1.5707963;
-            {
-                float T0 = 0.55;
-                float omega = 10.0;
-                float zeta = 0.35;
-                float accA = 0.0;
-                float accF = 0.0;
-                for (int k = -2; k <= 0; k++) {
-                    float bucket = floor(uTime / T0) + float(k);
-                    float hA1 = hash1(bucket * 17.17 + 1.0);
-                    float hA2 = hash1(bucket * 31.31 + 2.0);
-                    float hA3 = hash1(bucket * 53.53 + 3.0);
-                    float tImpA = bucket * T0 + hA1 * T0;
-                    float dtA = uTime - tImpA;
-                    float strengthA = 0.5 + 0.5 * hA2;
-                    float biasA = (hA3 - 0.5) * 2.0;
-                    accA += strengthA * biasA * kickResponse(dtA, omega, zeta);
-
-                    float hF1 = hash1(bucket * 19.19 + 11.0);
-                    float hF2 = hash1(bucket * 37.37 + 12.0);
-                    float hF3 = hash1(bucket * 59.59 + 13.0);
-                    float tImpF = bucket * T0 + hF1 * T0;
-                    float dtF = uTime - tImpF;
-                    float strengthF = 0.5 + 0.5 * hF2;
-                    float biasF = (hF3 - 0.5) * 2.0;
-                    accF += strengthF * biasF * kickResponse(dtF, omega, zeta);
-                }
-                ellipAngle += clamp(accA * 0.45, -0.6, 0.6);
-                fastAngle += clamp(accF * 0.45, -0.6, 0.6);
-            }
+            // 第 112 批的轴脉冲（ellipAngle/fastAngle）已由第 116 批统一脉冲取代：
+            // 轴不再单独推，由形变倍角向量导出（tremAngle），推的方向就是变形方向。
+            // 112 批的余弦型 kickResponse 在此不再使用（116 批改用正弦型 kickPulse）。
             // 第 84 批：用户说抖动幅度没有 Orilo 大——30fps 量横向半径，Orilo
             // 206–214px（std 2.35px）、我们卡在 193–194px。振幅 0.01→0.02
             // （约 2%，Orilo 约 1.1–2.3%），轴仍慢的不规则走（61 批修法不动），
@@ -383,10 +399,9 @@ class DropletGlRenderer(private val context: Context) {
             // 快股改恒正 0.006*(1+vnoise)（0~0.012，均值 0.006，永不过零）。
             // 两股合计均值约 0.02（约 4px，对上参考），最小约 0.008，
             // 永不归零、不翻面。频率与轴模型不动（112 批脉冲弹簧已管轴）。
-            float ellipAmp = 0.014 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
-            float fastAmp = 0.006 * (1.0 + vnoise(uTime * 2.0 + 9.0));
-            float ellip = 1.0 + ellipAmp * cos(2.0 * (theta - ellipAngle))
-                + fastAmp * cos(2.0 * (theta - fastAngle))
+            // 第 114 批的恒正振幅（ellipAmp/fastAmp）已由第 116 批取代：振幅不再钉住，
+            // 由统一脉冲的倍角向量导出（tremAmp），过零翻面是动作本身。
+            float ellip = 1.0 + tremAmp * cos(2.0 * (theta - tremAngle))
                 + 0.005 * vnoise(uTime * 8.0 + theta * 3.0);
             // 蛋形（第 74 批）：水滴不是绝对正圆。受表面张力/透视影响，视觉上
             // 极微的“上宽下窄”，底部接触面略扁。静态形态微调：egg = 1 +
