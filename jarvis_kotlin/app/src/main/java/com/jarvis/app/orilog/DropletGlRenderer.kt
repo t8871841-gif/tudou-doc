@@ -298,8 +298,20 @@ class DropletGlRenderer(private val context: Context) {
             // ±0.45 弧度（约 ±26°）小角度游走；振幅、快翻符号（2Hz）都不动——
             // 上下抻长时左右收窄、上下回缩时左右放宽，重力拽下去又弹回来的感觉。
             // 均匀呼吸（四周同时收缩）本来就没有，breatheFactor 恒为 1.0，这句是再确认。
-            float ellipAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.3 + 13.0);
-            float fastAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.3 + 29.0);
+            // 第 111 批（2026-12-04，同一份 S61204-08345090.mp4，用户令“水滴颤动要更
+            // 自然迅速”）：拿饱和度通道（背景粉、水滴内部发白，饱和度上这圈边界比
+            // 灰度干净很多）逐帧拟合椭圆，量了三样东西：
+            // 1）逐帧高频抖动：帧间亮度差均值约 2.2/255，且严格隔帧交替（~119fps
+            //    录屏拍到 ~60fps 真实刷新，一真一重复），说明水滴本身每个真实帧都在变、
+            //    不重复——这部分（角向抖动 0.005、快脉动 4.5/2.0Hz）已经是这个量级，不动。
+            // 2）高光游走：0.44 秒内从峰值摆回谷值，换算整圈周期约 0.5–0.6 秒，
+            //    跟 hlWander 用的 vnoise(t*2.0) 隐含周期（约 0.5 秒）对上，不动。
+            // 3）椭圆轴向：拟合角度做滑动平均去抖后，0.58 秒内单调转了约 25.7°，
+            //    换算转满 ±26° 整个量程只要约 2.2–2.5 秒——比现在 vnoise(t*0.3)
+            //    隐含的约 3.3 秒快了一截（不是第 61 批那种 3.0Hz 的量级，没有"被电击"
+            //    的风险）。频率 0.3→0.4，振幅、中心轴（竖直）都不动。
+            float ellipAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.4 + 13.0);
+            float fastAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.4 + 29.0);
             // 第 84 批：用户说抖动幅度没有 Orilo 大——30fps 量横向半径，Orilo
             // 206–214px（std 2.35px）、我们卡在 193–194px。振幅 0.01→0.02
             // （约 2%，Orilo 约 1.1–2.3%），轴仍慢的不规则走（61 批修法不动），
@@ -412,17 +424,27 @@ class DropletGlRenderer(private val context: Context) {
             // 接近 1，偏移能到 140px），采到远处的颜色，一圈忽明忽暗，
             // 圆周处理过猛。120 是第 50 批之前的值；现在 alpha 已提到
             // 0.85–1.0，折射显出来了，120 够用，采得近、颜色跟得上局部背景。
-            // 涟漪（第 109 批，2026-12-01，用户令：在 135 基础上改涟漪）：
-            // 135 的旧写法是连续正弦波列 sin(d*14-dt*6)，整颗水滴四圈半细环，
-            // 像同心圆靶子，不是一道波。改成单波事件：一道波从受力点开始，
-            // 向外扩散、逐渐衰减，走不到水滴 2/3 就消失——这才符合物理常识。
-            // 三个源点轮流起波，15 秒一圈，触发 t%15=0/6/11（左下 135°、
-            // 右下 45°、左上 225°）。波高 w 是高斯环，亮度按波高 w 本身
-            // （正中心最亮，一道单环，没黑线；按斜率 |dWdd| 会在波前正中心
-            // 是 0、两边亮，亮带中间夹黑线）。环宽 0.05R（Orilo 实测约 0.08R）。
-            // 衰减 exp(-dt*1.5)：波速 0.7R/秒，走到 1.33R（直径的 2/3，
-            // dt=1.9 秒）只剩 6%，基本消失。折射倾斜用 dWdd（法线跟斜率走），
-            // 只改亮度项；亮特征里加 rippleBright，峰值 0.21。
+            // 涟漪（第 110 批，2026-12-04，用户给了新录屏 S61204-08345090.mp4，
+            // 按两次涟漪事件逐帧（~119fps）量出来重调）：
+            // 109 批定下的架构（单波事件、三源点轮流、15 秒一圈、触发
+            // t%15=0/6/11）不动——新录屏量到两次涟漪事件起波间隔约 3.9 秒，
+            // 跟 11→15(=0) 的 4 秒间隔吻合，节奏是对的。
+            // 但波速和衰减都量错了：
+            // 1）波速：109 批写的 0.7R/秒是没实测的拍脑袋数。新录屏逐帧叠参考圆
+            //    定位波环半径——起波时刻 t0 到环半径 190px 只用了约 0.27 秒
+            //    （40px@+0.038s → 190px@+0.306s），线性拟合约 600px/秒；
+            //    R=205px（screenW*0.19），换算 600/205≈2.9R/秒，是 0.7 的 4 倍多。
+            //    0.7→2.9。
+            // 2）衰减：波速提到 2.9 后，若衰减还是 exp(-dt*1.5)，dt=0.37 秒时
+            //    亮度还剩 58%——但录屏里这时候环已经基本看不见了（目测不到
+            //    峰值的一成）。解 exp(-k*0.37)=0.08 得 k≈6.8，取整 7.0。
+            //    1.5→7.0。
+            // 3）环宽：109 批环宽是常数 0.05R，但新录屏里环明显是越扩散越宽
+            //    （刚起波时细一线，约 15px≈0.07R；扩到 150px 时环宽已到
+            //    约 40px≈0.2R）——波在水滴表面扩散，能量摊开，环本来就该
+            //    变宽，不是常数。改成随 dt 线性变宽：0.05 + dt*0.3
+            //    （dt=0 时 0.05R≈10px，dt=0.3 时 0.14R≈29px，贴近实测）。
+            // 亮度峰值 0.21、折射倾斜系数 0.05 没发现偏差，不动。
             vec2 rippleTilt = vec2(0.0);
             float rippleBright = 0.0;
             {
@@ -430,9 +452,9 @@ class DropletGlRenderer(private val context: Context) {
                 vec2 toFrag = n2 - src;
                 float d = length(toFrag);
                 float dt = mod(uTime - 0.0, 15.0);
-                float waveR = 0.7 * dt;
-                float width = 0.05;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 1.5);
+                float waveR = 2.9 * dt;
+                float width = 0.05 + dt * 0.3;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 7.0);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
@@ -443,9 +465,9 @@ class DropletGlRenderer(private val context: Context) {
                 vec2 toFrag = n2 - src;
                 float d = length(toFrag);
                 float dt = mod(uTime - 6.0, 15.0);
-                float waveR = 0.7 * dt;
-                float width = 0.05;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 1.5);
+                float waveR = 2.9 * dt;
+                float width = 0.05 + dt * 0.3;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 7.0);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
@@ -456,9 +478,9 @@ class DropletGlRenderer(private val context: Context) {
                 vec2 toFrag = n2 - src;
                 float d = length(toFrag);
                 float dt = mod(uTime - 11.0, 15.0);
-                float waveR = 0.7 * dt;
-                float width = 0.05;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 1.5);
+                float waveR = 2.9 * dt;
+                float width = 0.05 + dt * 0.3;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 7.0);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
