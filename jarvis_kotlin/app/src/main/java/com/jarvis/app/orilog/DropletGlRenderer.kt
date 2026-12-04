@@ -38,7 +38,7 @@ class DropletGlRenderer(private val context: Context) {
 
     /** 中心漂移幅度（半径分数），默认 0.05。 */
     @Volatile
-    var driftFrac: Float = 0.0f // 第 116 批：中心漂移改由 shader 里统一脉冲驱动，Kotlin 侧 vnoise 漂移置 0，不再叠加。
+    var driftFrac: Float = 0.05f
 
     // ---- 悬浮球模式（第 83 批，用户令：悬浮球也换成水滴，主水滴的 2/3）----
     // 主界面是整屏不透明：贴图 pass 把 FBO 背景全屏贴出来，水滴采同一份纹理。
@@ -254,78 +254,12 @@ class DropletGlRenderer(private val context: Context) {
         float breatheFactor(float t) {
             return 1.0;
         }
-        // 第 112 批：受力形变的轴向响应——欠阻尼弹簧对单次脉冲的解析解。
-        // t<0（脉冲还没发生）记 0；t>=0 按固有频率 omega、阻尼比 zeta 衰减振荡。
-        // 纯时间的闭式解，不需要片元之间存状态，逐脉冲求和即可叠加多次“轻推”。
-        float kickResponse(float t, float omega, float zeta) {
-            if (t < 0.0) return 0.0;
-            float wd = omega * sqrt(max(1.0 - zeta * zeta, 0.001));
-            return exp(-zeta * omega * t) * cos(wd * t);
-        }
-        // 第 116 批：脉冲的正弦型响应——受力是瞬时事件，位移从 0 平滑升起、
-        // 再按弹簧弹回，不像 kickResponse（余弦型，t=0 时就是 1，推的瞬间
-        // 变形会跳变，不丝滑）。峰值约 0.76（omega=6.0、zeta=0.18 时），
-        // 调用方按峰值换算回想要的幅度。
-        float kickPulse(float t, float omega, float zeta) {
-            if (t < 0.0) return 0.0;
-            float wd = omega * sqrt(max(1.0 - zeta * zeta, 0.001));
-            return exp(-zeta * omega * t) * sin(wd * t);
-        }
         void main() {
             vec2 fragPx = vec2(gl_FragCoord.x, uRes.y - gl_FragCoord.y);
-            float R = uRadius;
-            // 第 116 批（用户令：颤动变形——受力、恢复、方向随机、丝滑、左右上下晃；
-            // 2026-12-04 60fps 对比 Orilo 实测）：Orilo 水滴形状宽高来回翻 ±6-7px
-            // （0.03R）、约 1Hz、大小不变、长轴斜约 40°；中心左右晃 ±15px（0.07R）、
-            // 上下晃 ±8.5px（0.04R）；位置与形状耦合。112 批的脉冲弹簧只管了轴，
-            // 114 批把振幅钉在 +0.02 恒正（错了——参考就是过零翻面的），中心漂移
-            // 还是 vnoise“风吹”。三者改成同一套脉冲：随机方向轻推、约每 0.4 秒一次
-            // （每秒 2-3 次；每秒 1 次像慢动作），推的方向决定变形方向和晃动方向，
-            // 推完按弹簧弹回圆形与原位。形变是 l=2 模态，用倍角向量叠加；
-            // 中心位移是普通向量。振幅钳在 0.06R，防止多推叠加过大。
-            // 第 118 批（2026-12-04 用户物理课 + 新规矩：先仿真、按量 Orilo 的
-            // 同一把尺子量、数对上再动手）：116 批的问题是节拍器——T0=0.4s 固定桶
-            // + zeta=0.35 重阻尼，每推只剩一个单峰（一个周期后只剩 9.5%），
-            // 每 0.4 秒又推一次，水滴没机会走完衰减，像机器振动。用户教的物理是
-            // 欠阻尼振荡：受力变形后惯性 overshoot、来回晃，每循环幅度小一点，
-            // 水滴不硬、不是一次弹回。改法：T0 1.2s（力稀疏、不规则，桶内 h1 抖动
-            // 使间隔 0–2.4s、均值 1.2s）、omega 6.0（~1Hz，与 Orilo 主峰 0.99Hz
-            // 对齐）、zeta 0.18（轻阻尼，一次力出 3 个渐小循环：8.7→4.9→2.7px，
-            // 每循环约 0.56 倍）。Python 仿真（~/workspace/batch118-sim/sim2.py）
-            // 按 GLSL 原样复现、与 Orilo 同法测量：v2（形变 0.055、晃动 0.20/0.09）
-            // 椭圆度 std 2.55px（Orilo 2.48）、0.5s 窗摆动 0.8–10.0px（Orilo
-            // 2.0–10.25）、中心跨度 36.0/22.1px（Orilo 35/22）、主频 0.88Hz
-            // （Orilo 0.99）、钳制 0%（116 批 0.6%）。116 批仿真对照：主频 1.5Hz、
-            // 摆动最大 18.9px、帧间步进 0.60px（Orilo 0.42），确为机械感来源。
-            float defDx = 0.0;
-            float defDy = 0.0;
-            float swayX = 0.0;
-            float swayY = 0.0;
-            {
-                float T0 = 1.2;
-                float omega = 6.0;
-                float zeta = 0.18;
-                for (int k = -3; k <= 0; k++) {
-                    float bucket = floor(uTime / T0) + float(k);
-                    float h1 = hash1(bucket * 17.17 + 1.0);
-                    float h2 = hash1(bucket * 31.31 + 2.0);
-                    float h3 = hash1(bucket * 53.53 + 3.0);
-                    float tImp = bucket * T0 + h1 * T0;
-                    float dt = uTime - tImp;
-                    float strength = 0.5 + 0.5 * h2;
-                    float phi = h3 * 6.2831853;
-                    float resp = kickPulse(dt, omega, zeta);
-                    defDx += strength * 0.055 * cos(2.0 * phi) * resp;
-                    defDy += strength * 0.055 * sin(2.0 * phi) * resp;
-                    swayX += strength * 0.20 * cos(phi) * resp;
-                    swayY += strength * 0.09 * sin(phi) * resp;
-                }
-            }
-            float tremAmp = min(length(vec2(defDx, defDy)), 0.06);
-            float tremAngle = 0.5 * atan(defDy, defDx + 1e-6);
-            vec2 c = uCenter + vec2(uDriftX, uDriftY) + vec2(swayX, swayY) * R;
+            vec2 c = uCenter + vec2(uDriftX, uDriftY);
             vec2 local = fragPx - c;
             float dist = length(local);
+            float R = uRadius;
             // 均匀呼吸 × 椭球方向性（第 53 批加，第 54 批加强）：半径随时间抖
             // （值噪声，呼吸那一半）+ 随角度调制（cos2θ，l=2 椭球模态，
             // 一轴拉长、一轴收缩）。theta 是屏幕角（0°=右、90°=下），
@@ -364,34 +298,8 @@ class DropletGlRenderer(private val context: Context) {
             // ±0.45 弧度（约 ±26°）小角度游走；振幅、快翻符号（2Hz）都不动——
             // 上下抻长时左右收窄、上下回缩时左右放宽，重力拽下去又弹回来的感觉。
             // 均匀呼吸（四周同时收缩）本来就没有，breatheFactor 恒为 1.0，这句是再确认。
-            // 第 111 批（2026-12-04，同一份 S61204-08345090.mp4，用户令“水滴颤动要更
-            // 自然迅速”）：拿饱和度通道（背景粉、水滴内部发白，饱和度上这圈边界比
-            // 灰度干净很多）逐帧拟合椭圆，量了三样东西：
-            // 1）逐帧高频抖动：帧间亮度差均值约 2.2/255，且严格隔帧交替（~119fps
-            //    录屏拍到 ~60fps 真实刷新，一真一重复），说明水滴本身每个真实帧都在变、
-            //    不重复——这部分（角向抖动 0.005、快脉动 4.5/2.0Hz）已经是这个量级，不动。
-            // 2）高光游走：0.44 秒内从峰值摆回谷值，换算整圈周期约 0.5–0.6 秒，
-            //    跟 hlWander 用的 vnoise(t*2.0) 隐含周期（约 0.5 秒）对上，不动。
-            // 3）椭圆轴向：拟合角度做滑动平均去抖后，0.58 秒内单调转了约 25.7°，
-            //    换算转满 ±26° 整个量程只要约 2.2–2.5 秒——比现在 vnoise(t*0.3)
-            //    隐含的约 3.3 秒快了一截（不是第 61 批那种 3.0Hz 的量级，没有"被电击"
-            //    的风险）。频率 0.3→0.4，振幅、中心轴（竖直）都不动。
-            // 第 112 批（用户令：照第 111 批调完，受力变形还是不自然）：
-            // 回头看 53→111 批这一串，改的一直是“噪声游走”的振幅/频率，没碰过
-            // 结构本身——vnoise 插值出来的轴角是连续、平滑地到处漂，力学上像
-            // “一直被风吹”，不像“受力”。真实受力形变该是：力是离散的瞬时事件
-            // （重力偏置、表面张力失衡），每次事件之后水滴按自身固有频率做
-            // 阻尼振荡、自己弹回竖直，振荡之间是静（或只剩背景的 0.005 高频抖动），
-            // 不是永远在游走。改成脉冲-阻尼弹簧：泊松过程大约每 0.55 秒一次“轻推”，
-            // 强弱、方向（仍以竖直为主，95 批的偏置不丢）随机，推完用 kickResponse
-            // 自由衰减振荡弹回竖直；固有频率 omega=10（自由振荡周期约 0.63 秒，
-            // 一次半到两次来回就衰减掉）、阻尼比 zeta=0.35（欠阻尼，有弹性但
-            // 不会一直晃）。回看最近 2 个脉冲窗口（k=-2..0）求和即可，衰减后
-            // 更早的贡献可忽略。ellipAngle/fastAngle 用不同哈希种子，保留原来
-            // “慢轴跟快轴方向相近但不完全一致”的层次感。
-            // 第 112 批的轴脉冲（ellipAngle/fastAngle）已由第 116 批统一脉冲取代：
-            // 轴不再单独推，由形变倍角向量导出（tremAngle），推的方向就是变形方向。
-            // 112 批的余弦型 kickResponse 在此不再使用（116 批改用正弦型 kickPulse）。
+            float ellipAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.3 + 13.0);
+            float fastAngle = 1.5707963 + 0.45 * vnoise(uTime * 0.3 + 29.0);
             // 第 84 批：用户说抖动幅度没有 Orilo 大——30fps 量横向半径，Orilo
             // 206–214px（std 2.35px）、我们卡在 193–194px。振幅 0.01→0.02
             // （约 2%，Orilo 约 1.1–2.3%），轴仍慢的不规则走（61 批修法不动），
@@ -405,17 +313,10 @@ class DropletGlRenderer(private val context: Context) {
             // （0.82 vs 1.09px/帧），起伏主要在 1.5–2.1 秒（轴在转），参考是
             // 0.3 秒快闪。幅度与轴都不动，只把快脉动 3.0→4.5（0.33 秒→0.22 秒
             // 一轮），边缘闪得更快。
-            // 第 114 批（幅度我来控制）：修 fastAmp 均值偏置 + 振幅提到参考量级。
-            // 原 fastAmp = 0.012*(2*vnoise-1)，vnoise 均值 0 → 均值 -0.012，
-            // 抵掉慢股 +0.005 不说，还过零翻面（8 秒 10 次、21% 时间近圆）；
-            // 实测参考 l=2 平均 4.74px，模型只有 1.58px。
-            // 改后：慢股 0.005→0.014（0.0084~0.0196，均值 0.014），
-            // 快股改恒正 0.006*(1+vnoise)（0~0.012，均值 0.006，永不过零）。
-            // 两股合计均值约 0.02（约 4px，对上参考），最小约 0.008，
-            // 永不归零、不翻面。频率与轴模型不动（112 批脉冲弹簧已管轴）。
-            // 第 114 批的恒正振幅（ellipAmp/fastAmp）已由第 116 批取代：振幅不再钉住，
-            // 由统一脉冲的倍角向量导出（tremAmp），过零翻面是动作本身。
-            float ellip = 1.0 + tremAmp * cos(2.0 * (theta - tremAngle))
+            float ellipAmp = 0.005 * (1.0 + 0.6 * vnoise(uTime * 4.5 + 5.0));
+            float fastAmp = 0.012 * (2.0 * vnoise(uTime * 2.0 + 9.0) - 1.0);
+            float ellip = 1.0 + ellipAmp * cos(2.0 * (theta - ellipAngle))
+                + fastAmp * cos(2.0 * (theta - fastAngle))
                 + 0.005 * vnoise(uTime * 8.0 + theta * 3.0);
             // 蛋形（第 74 批）：水滴不是绝对正圆。受表面张力/透视影响，视觉上
             // 极微的“上宽下窄”，底部接触面略扁。静态形态微调：egg = 1 +
@@ -511,120 +412,8 @@ class DropletGlRenderer(private val context: Context) {
             // 接近 1，偏移能到 140px），采到远处的颜色，一圈忽明忽暗，
             // 圆周处理过猛。120 是第 50 批之前的值；现在 alpha 已提到
             // 0.85–1.0，折射显出来了，120 够用，采得近、颜色跟得上局部背景。
-            // 涟漪（第 110 批，2026-12-04，用户给了新录屏 S61204-08345090.mp4，
-            // 按两次涟漪事件逐帧（~119fps）量出来重调）：
-            // 109 批定下的架构（单波事件、三源点轮流、15 秒一圈、触发
-            // t%15=0/6/11）不动——新录屏量到两次涟漪事件起波间隔约 3.9 秒，
-            // 跟 11→15(=0) 的 4 秒间隔吻合，节奏是对的。
-            // 但波速和衰减都量错了：
-            // 1）波速：109 批写的 0.7R/秒是没实测的拍脑袋数。新录屏逐帧叠参考圆
-            //    定位波环半径——起波时刻 t0 到环半径 190px 只用了约 0.27 秒
-            //    （40px@+0.038s → 190px@+0.306s），线性拟合约 600px/秒；
-            //    R=205px（screenW*0.19），换算 600/205≈2.9R/秒，是 0.7 的 4 倍多。
-            //    0.7→2.9。
-            // 2）衰减：波速提到 2.9 后，若衰减还是 exp(-dt*1.5)，dt=0.37 秒时
-            //    亮度还剩 58%——但录屏里这时候环已经基本看不见了（目测不到
-            //    峰值的一成）。解 exp(-k*0.37)=0.08 得 k≈6.8，取整 7.0。
-            //    1.5→7.0。
-            // 3）环宽：109 批环宽是常数 0.05R，但新录屏里环明显是越扩散越宽
-            //    （刚起波时细一线，约 15px≈0.07R；扩到 150px 时环宽已到
-            //    约 40px≈0.2R）——波在水滴表面扩散，能量摊开，环本来就该
-            //    变宽，不是常数。改成随 dt 线性变宽：0.05 + dt*0.3
-            //    （dt=0 时 0.05R≈10px，dt=0.3 时 0.14R≈29px，贴近实测）。
-            // 亮度峰值 0.21、折射倾斜系数 0.05 没发现偏差，不动。
-            // 第 115 批（2026-12-04，jk-v151 真机 verdict + 三张 Orilo 截图
-            // 实测）：110/111 的数错了——波速 2.9 太快（实测约 1.45R/s，
-            // 600px/s 是把直径当了半径）、环太窄（shader 只有一道亮高斯环，
-            // 没有两边暗纹）。四处：波速 2.9→1.45、环宽起步 0.05R→0.08R、
-            // 衰减 7.0→4.5、亮度改暗-亮-暗三线（起波时三道，前沿暗纹衰减
-            // 更快，末尾只剩亮纹+内侧暗纹慢慢消失）。暗纹只改亮度，不进
-            // 折射倾斜（未验证）。
-            // 第 117 批（用户令：涟漪根本就不行；2026-12-04 仿真证实）：衰减
-            // exp(-dt*4.5) 下环到 0.9R 只剩 3 亮度（Orilo 同尺寸 +37-55），
-            // 没长大就死了。改成窗函数：亮纹与内侧暗纹撑到 0.9R、到 1.33R
-            // 消失；前沿暗纹先淡（0.6R 起、1.0R 消失）。源点从边缘 1.0R 移到
-            // 里面 0.7R（Orilo 环心约 0.7R），让环完整地扫过水滴，不只剩一段弧。
-            // 波速 1.45R/s、环宽 0.08+dt*0.3、亮度峰值 0.21 不动。
-            // 第 119 批（2026-12-04 用户令“涟漪现在波太宽了”+ 新规矩）：
-            // 117 批亮纹 FWHM 仿真 41–104px（Orilo 实测亮芯 5–10px）、总带宽
-            // 84–161px（Orilo 30–40px），宽了 3–4 倍。改法：亮纹 σ 起步
-            // 0.017R、增长 0.3→0.01（窄、长得慢）；暗纹 σ 独立 0.025+dt*0.01、
-            // 间距 0.12R→0.04R；亮度加 exp(-0.3*waveR) 渐衰（波形、幅度都衰减，
-            // 用户物理课）。Python 按 GLSL 原样复现亮度剖面
-            // （~/workspace/batch118-sim/ripple_sim.py）：亮芯 FWHM 6–8px、
-            // 总带宽 24–33px、峰值 50→21 亮度渐衰，对上 Orilo（亮芯 5–10px、
-            // 总带 30–40px、峰值 37–55）。折射倾斜系数 0.05→0.01：亮纹收窄后
-            // dWdd 最大值约 4.7 倍，系数不降则倾斜 2.5（n2 归一化坐标）会失真，
-            // 降到 0.01 使最大倾斜仍约 0.5，与 117 批相当。波速 1.45R/s、
-            // 源点 0.7R、窗函数不动。
-            vec2 rippleTilt = vec2(0.0);
-            float rippleBright = 0.0;
-            {
-                vec2 src = vec2(cos(2.356), sin(2.356)) * 0.7;
-                vec2 toFrag = n2 - src;
-                float d = length(toFrag);
-                float dt = mod(uTime - 0.0, 15.0);
-                float waveR = 1.45 * dt;
-                float width = 0.017 + dt * 0.01;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                float dWdd = w * (-2.0 * (d - waveR) / (width * width));
-                vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.01;
-                // 三线：暗-亮-暗（第 117 批：衰减改窗函数——前沿暗纹先淡，
-                // 内侧暗纹跟亮纹同窗；指数衰减 7.0/4.5 已废）。
-                // 第 119 批：暗纹 σ 独立（0.025+dt*0.01）、间距 0.04R；
-                // 亮度加 exp(-0.3*waveR) 渐衰。
-                float darkOff = 0.04;
-                float darkW = 0.025 + dt * 0.01;
-                float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.6, 1.0, waveR));
-                float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                rippleBright += w * 0.21 * exp(-0.3 * waveR) - leadDark * 0.06 - trailDark * 0.08;
-            }
-            {
-                vec2 src = vec2(cos(0.785), sin(0.785)) * 0.7;
-                vec2 toFrag = n2 - src;
-                float d = length(toFrag);
-                float dt = mod(uTime - 6.0, 15.0);
-                float waveR = 1.45 * dt;
-                float width = 0.017 + dt * 0.01;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                float dWdd = w * (-2.0 * (d - waveR) / (width * width));
-                vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.01;
-                // 三线：暗-亮-暗（第 117 批：衰减改窗函数——前沿暗纹先淡，
-                // 内侧暗纹跟亮纹同窗；指数衰减 7.0/4.5 已废）。
-                // 第 119 批：暗纹 σ 独立（0.025+dt*0.01）、间距 0.04R；
-                // 亮度加 exp(-0.3*waveR) 渐衰。
-                float darkOff = 0.04;
-                float darkW = 0.025 + dt * 0.01;
-                float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.6, 1.0, waveR));
-                float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                rippleBright += w * 0.21 * exp(-0.3 * waveR) - leadDark * 0.06 - trailDark * 0.08;
-            }
-            {
-                vec2 src = vec2(cos(-2.356), sin(-2.356)) * 0.7;
-                vec2 toFrag = n2 - src;
-                float d = length(toFrag);
-                float dt = mod(uTime - 11.0, 15.0);
-                float waveR = 1.45 * dt;
-                float width = 0.017 + dt * 0.01;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                float dWdd = w * (-2.0 * (d - waveR) / (width * width));
-                vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
-                rippleTilt += dir * dWdd * 0.01;
-                // 三线：暗-亮-暗（第 117 批：衰减改窗函数——前沿暗纹先淡，
-                // 内侧暗纹跟亮纹同窗；指数衰减 7.0/4.5 已废）。
-                // 第 119 批：暗纹 σ 独立（0.025+dt*0.01）、间距 0.04R；
-                // 亮度加 exp(-0.3*waveR) 渐衰。
-                float darkOff = 0.04;
-                float darkW = 0.025 + dt * 0.01;
-                float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.6, 1.0, waveR));
-                float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * (1.0 - smoothstep(0.9, 1.33, waveR));
-                rippleBright += w * 0.21 * exp(-0.3 * waveR) - leadDark * 0.06 - trailDark * 0.08;
-            }
-            vec2 n2r = n2 + rippleTilt;
             float bend = 120.0;
-            vec2 refractUv = gl_FragCoord.xy / uRes + vec2(n2r.x, -n2r.y) * bend * (1.0 - nz) / uRes;
+            vec2 refractUv = gl_FragCoord.xy / uRes + vec2(n2.x, -n2.y) * bend * (1.0 - nz) / uRes;
             vec3 refracted = texture(uBgTex, refractUv).rgb;
             // 边缘（按呼吸后的有效半径算）。第 45 批（DeepSeek 对比点 1、4）：
             // 亮边带从 0.90R–R 收窄到 0.94R–R——之前那圈白边太粗、太实，
@@ -682,14 +471,7 @@ class DropletGlRenderer(private val context: Context) {
             // 第 79 批：高光长轴 0.45→0.33（参考值）。0.45 太长，沿长轴方向
             // 高光中心离边缘只有 0.20R，边缘处还有峰值 82%，漫出水滴。
             // 参考的长轴 sigma 就是 0.33R。
-            // 第 113 批（新录屏 S61204-08345090.mp4 高光区域阈值分割+拟合椭圆）：
-            // 73 批量出来的高光长短比是 0.33/0.12≈2.75；但 75 批把短轴从 0.12
-            // 改到 0.08（配合当时的长轴 0.45）之后，79 批只把长轴改回 0.33，
-            // 短轴忘了跟着改回去，比例变成 0.33/0.08≈4.125，没人发现。这次
-            // 独立测——阈值分割高光亮斑，拟合出来的长短轴比约 2.76，几乎
-            // 精确对上 73 批原始的 2.75，而不是现在代码的 4.125。短轴 0.08→0.12，
-            // 把这个漏改的尾巴补上。
-            vec2 hlQ = vec2(hlR.x / 0.33, hlR.y / 0.12);
+            vec2 hlQ = vec2(hlR.x / 0.33, hlR.y / 0.08);
             // 第 44 批（DeepSeek 对比）：高光指数从 1.5 放到 1.0，边缘过渡
             // 更柔和，别像 2D 软件里直接画上去的死白块。峰值仍是 1.0，
             // 中心照样顶白 255（参考的高光中心也是纯白），只是边缘化开。
@@ -747,18 +529,7 @@ class DropletGlRenderer(private val context: Context) {
             // （1.0R 跌 37、外弹回背景之上），咱们是浅散的一片（跌 21）。深度
             // 0.06 是用户划的线、不动；把暗环带从 0.85R–R 收窄到 0.95R–R，
             // 同样深度、环变细变利落，贴近参考的形状。
-            // 第 120 批（2026-12-04 用户令“看看人家的水滴边缘”+ 新规矩）：
-            // Orilo（Henry 应用截图 S61201）左边缘实测：背景 107 → 暗线 94
-            // （仅 1–2px）→ 亮带 190–193；右边缘暗线 110 → 背景 145。咱的
-            // （jk-v153 同线）是 0.95R–R、0.06 的浅散一片（跌到 178、拖 10px），
-            // 没有细暗线、边界发虚。81 批曾把 0.97R–R 的细线改宽缓坡，怕成黑线；
-            // 91 批 0.20 深度成黑边。但 Orilo 的线比 81/91 批的更细（1–2px、
-            // 0.5–1%R）也更深（约 50%），细到只剩边界本身就不读成“环”。
-            // 改法：暗环收窄到 0.99R–R（~2px）、深度 0.06→0.45。验算：内腔
-            // 190 × (1−0.45) = 104，对上 Orilo 暗线 94–110；宽度 2px 对上
-            // 1–2px。亮边带不加回（78 批用户令白边整条删，Orilo 的亮带是折射，
-            // 不另加白线）。若真机显成黑环，优先收深度、不放宽。
-            float rimDark = smoothstep(R_eff * 0.99, R_eff, dist) * 0.45 * (1.0 - topDarkMask);
+            float rimDark = smoothstep(R_eff * 0.95, R_eff, dist) * 0.06 * (1.0 - topDarkMask);
             // 小高光：第 52 批移位。旧值（-0.45r/+0.42r）是第 41 批从旧版
             // 抄来的，从没实测过。2026-11-21 另一位审稿人把 210 帧全量完，
             // 指出小高光比代码写得更靠左、更不靠下（-0.6/0.25），但自己
@@ -917,7 +688,7 @@ class DropletGlRenderer(private val context: Context) {
             // 第 78 批（用户物理课）：漫反射 diffuse 删掉。diffuse 是实心球的
             // 明暗（朝光面亮、背光面暗），水滴没有这个——水滴只有折射、镜面
             // 高光、聚光。留着它，里面就永远像个塑料球。只留加白光的镜面项。
-            result += vec3(1.0) * (smileBright * smileCoeff + rimBright + highlight + smallHighlight + smallHighlightR + crescent + beam + secondary + bridge + caustic * 0.5 + rippleBright);
+            result += vec3(1.0) * (smileBright * smileCoeff + rimBright + highlight + smallHighlight + smallHighlightR + crescent + beam + secondary + bridge + caustic * 0.5);
             result += vec3(1.0, 0.7, 1.0) * fringe;
             result += vec3(0.35, 0.28, 0.55) * bounce;
             // 涟漪：第 47 批（1:1 复制，用户令）。三点轮流起波，每 45 秒一圈，
@@ -926,6 +697,40 @@ class DropletGlRenderer(private val context: Context) {
             // 左下 135°（2.356 rad），触发 t%15=0；
             // 右下 45°（0.785 rad），触发 t%15=6；
             // 左上 225°（-2.356 rad），触发 t%15=11。
+            // 第 51 批：纠正第 50 批的错误“修正”，源点角度用屏幕角（n2.y
+            // 为正 = 屏幕向下），第 47 批的原值（2.356/0.785/-2.356）是对的。
+            // 第 60 批：振幅 0.05→0.15（真机上看不到）。第 62 批：15 秒一圈、
+            // 振幅 0.30（45 秒一圈 5 秒录像容易错过）。
+            // 第 82 批（用户：涟漪不像水波，太宽、太深）：波长 2π/6≈1.05R，
+            // 整颗水滴只有两圈宽环，像同心圆靶子；振幅 0.30 是 30% 亮度起伏，
+            // 太抢。改窄改浅——空间频率 6→14（波长约 0.45R，约四圈半细环），
+            // 时间系数跟着按比例提（2.5→6.0，波前扩散速度不变），振幅 0.30→0.12。
+            // 第 65 批：用户指出涟漪做成了中心放射线——错了。旧写法用 dAng
+            // （到源点的角度差）当距离，相位只跟角度有关、跟半径无关，
+            // 同一角度上所有半径亮度一样，就成了从中心发散的射线。
+            // 涟漪是三个点受力产生的点源波：波前是以源点为圆心的圆，
+            // 向外扩。改成到源点的实际表面距离 d = length(n2 - src)，
+            // 相位 sin(d*14 - dt*6)，波前是绕源点的圆环，越扩越淡。
+            float ripple = 0.0;
+            {
+                vec2 src = vec2(cos(2.356), sin(2.356));
+                float d = length(n2 - src);
+                float dt = mod(uTime - 0.0, 15.0);
+                ripple += sin(d * 14.0 - dt * 6.0) * exp(-d * 1.2) * exp(-dt * 0.7);
+            }
+            {
+                vec2 src = vec2(cos(0.785), sin(0.785));
+                float d = length(n2 - src);
+                float dt = mod(uTime - 6.0, 15.0);
+                ripple += sin(d * 14.0 - dt * 6.0) * exp(-d * 1.2) * exp(-dt * 0.7);
+            }
+            {
+                vec2 src = vec2(cos(-2.356), sin(-2.356));
+                float d = length(n2 - src);
+                float dt = mod(uTime - 11.0, 15.0);
+                ripple += sin(d * 14.0 - dt * 6.0) * exp(-d * 1.2) * exp(-dt * 0.7);
+            }
+            result += vec3(1.0) * ripple * 0.12;
             // 边缘抗锯齿（第 42 批）：R_eff 以内不透明，R_eff→1.02*R_eff 淡出到透明。
             // 这一环里 n2 长度略大于 1、nz=0，折射偏移最大，但只有 2% 宽且在淡出，
             // 看不出错色。
