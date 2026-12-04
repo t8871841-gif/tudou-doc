@@ -503,6 +503,13 @@ class DropletGlRenderer(private val context: Context) {
             //    变宽，不是常数。改成随 dt 线性变宽：0.05 + dt*0.3
             //    （dt=0 时 0.05R≈10px，dt=0.3 时 0.14R≈29px，贴近实测）。
             // 亮度峰值 0.21、折射倾斜系数 0.05 没发现偏差，不动。
+            // 第 115 批（2026-12-04，jk-v151 真机 verdict + 三张 Orilo 截图
+            // 实测）：110/111 的数错了——波速 2.9 太快（实测约 1.45R/s，
+            // 600px/s 是把直径当了半径）、环太窄（shader 只有一道亮高斯环，
+            // 没有两边暗纹）。四处：波速 2.9→1.45、环宽起步 0.05R→0.08R、
+            // 衰减 7.0→4.5、亮度改暗-亮-暗三线（起波时三道，前沿暗纹衰减
+            // 更快，末尾只剩亮纹+内侧暗纹慢慢消失）。暗纹只改亮度，不进
+            // 折射倾斜（未验证）。
             vec2 rippleTilt = vec2(0.0);
             float rippleBright = 0.0;
             {
@@ -510,39 +517,57 @@ class DropletGlRenderer(private val context: Context) {
                 vec2 toFrag = n2 - src;
                 float d = length(toFrag);
                 float dt = mod(uTime - 0.0, 15.0);
-                float waveR = 2.9 * dt;
-                float width = 0.05 + dt * 0.3;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 7.0);
+                float waveR = 1.45 * dt;
+                float width = 0.08 + dt * 0.3;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 4.5);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
-                rippleBright += w * 0.21;
+                // 三线：暗-亮-暗。前沿暗纹（d 大的一侧）深 0.06、衰减 7.0
+                // 先淡；内侧暗纹深 0.08，跟亮纹同衰减 4.5。
+                float darkOff = 0.12;
+                float darkW = width * 0.8;
+                float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * exp(-dt * 7.0);
+                float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * exp(-dt * 4.5);
+                rippleBright += w * 0.21 - leadDark * 0.06 - trailDark * 0.08;
             }
             {
                 vec2 src = vec2(cos(0.785), sin(0.785));
                 vec2 toFrag = n2 - src;
                 float d = length(toFrag);
                 float dt = mod(uTime - 6.0, 15.0);
-                float waveR = 2.9 * dt;
-                float width = 0.05 + dt * 0.3;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 7.0);
+                float waveR = 1.45 * dt;
+                float width = 0.08 + dt * 0.3;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 4.5);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
-                rippleBright += w * 0.21;
+                // 三线：暗-亮-暗。前沿暗纹（d 大的一侧）深 0.06、衰减 7.0
+                // 先淡；内侧暗纹深 0.08，跟亮纹同衰减 4.5。
+                float darkOff = 0.12;
+                float darkW = width * 0.8;
+                float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * exp(-dt * 7.0);
+                float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * exp(-dt * 4.5);
+                rippleBright += w * 0.21 - leadDark * 0.06 - trailDark * 0.08;
             }
             {
                 vec2 src = vec2(cos(-2.356), sin(-2.356));
                 vec2 toFrag = n2 - src;
                 float d = length(toFrag);
                 float dt = mod(uTime - 11.0, 15.0);
-                float waveR = 2.9 * dt;
-                float width = 0.05 + dt * 0.3;
-                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 7.0);
+                float waveR = 1.45 * dt;
+                float width = 0.08 + dt * 0.3;
+                float w = exp(-pow((d - waveR) / width, 2.0)) * exp(-dt * 4.5);
                 float dWdd = w * (-2.0 * (d - waveR) / (width * width));
                 vec2 dir = d > 0.001 ? toFrag / d : vec2(0.0);
                 rippleTilt += dir * dWdd * 0.05;
-                rippleBright += w * 0.21;
+                // 三线：暗-亮-暗。前沿暗纹（d 大的一侧）深 0.06、衰减 7.0
+                // 先淡；内侧暗纹深 0.08，跟亮纹同衰减 4.5。
+                float darkOff = 0.12;
+                float darkW = width * 0.8;
+                float leadDark = exp(-pow((d - (waveR + darkOff)) / darkW, 2.0)) * exp(-dt * 7.0);
+                float trailDark = exp(-pow((d - (waveR - darkOff)) / darkW, 2.0)) * exp(-dt * 4.5);
+                rippleBright += w * 0.21 - leadDark * 0.06 - trailDark * 0.08;
             }
             vec2 n2r = n2 + rippleTilt;
             float bend = 120.0;
