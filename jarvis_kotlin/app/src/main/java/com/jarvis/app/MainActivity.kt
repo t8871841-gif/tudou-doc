@@ -874,36 +874,6 @@ class MainActivity : Activity() {
         settingsGearWrap.visibility = if (portrait && !hudPanelOpen) View.VISIBLE else View.GONE
     }
 
-    /** 统一背景批：竖屏动画档——把 HUD WebView 移到根布局全屏（对话区与底部栏透明浮在上面）。
-     * WebView 后加会盖住内容列，所以 contentView 与设置页要重新置顶。
-     * 全屏后 WebView 是内容列的兄弟层、会被内容列挡住触摸：舞台区是透明占位，没有可点
-     * 的孩子，触摸落不下去，所以舞台的触摸要原样转发给 WebView（带坐标偏移），HUD 的
-     * 拖动旋转与演示按钮才能照常用。静态档不调这里（WebView 留在舞台里藏起暂停）。 */
-    private fun moveHudWebViewToRootPortrait() {
-        if (!::hudWebView.isInitialized || !::rootLayout.isInitialized) return
-        if (hudWebView.parent !== rootLayout) {
-            (hudWebView.parent as? android.view.ViewGroup)?.removeView(hudWebView)
-            rootLayout.addView(hudWebView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        }
-        if (::contentView.isInitialized) contentView.bringToFront()
-        settingsScroll.bringToFront()
-        stageLayout.setOnTouchListener { _, ev -> forwardStageTouchToHud(ev) }
-    }
-
-    /** 统一背景批：舞台触摸转发——舞台是透明占位，触摸本来到不了底下的全屏 WebView；
-     * 这里按舞台与 WebView 在屏幕上的位置差偏移坐标，原样派给 WebView。事件先在
-     * Activity.dispatchTouchEvent 里被手势监听看过（trackPanelSwipe），不影响面板手势。 */
-    private fun forwardStageTouchToHud(ev: MotionEvent): Boolean {
-        if (!::hudWebView.isInitialized || !::stageLayout.isInitialized) return false
-        val stageLoc = IntArray(2).also { stageLayout.getLocationOnScreen(it) }
-        val webLoc = IntArray(2).also { hudWebView.getLocationOnScreen(it) }
-        val copy = MotionEvent.obtain(ev)
-        copy.offsetLocation((stageLoc[0] - webLoc[0]).toFloat(), (stageLoc[1] - webLoc[1]).toFloat())
-        hudWebView.dispatchTouchEvent(copy)
-        copy.recycle()
-        return true
-    }
-
     /** 横屏：把 HUD WebView 移回根布局全屏；设置页永远在最上面。 */
     private fun moveHudWebViewToRoot() {
         if (!::hudWebView.isInitialized || !::rootLayout.isInitialized) return
@@ -914,10 +884,13 @@ class MainActivity : Activity() {
         settingsScroll.bringToFront()
     }
 
-    /** 统一背景批：竖屏主界面背景——动画档 WebView 全屏（根布局层），静态档 WebView 藏起暂停
-     * （省电）、全屏背景照片层显示。只管背景本身（WebView 与照片层的显隐/归属），不管 contentView
-     * 与设置页；横屏不调这里。静态模式下四个演示快捷键跟着 WebView 一起没了，是对的
-     * （演示要动画才能播）；切回动画用设置里的切换，齿轮在底部常驻，随时能进设置。
+    /** 竖屏主界面背景——动画档 WebView 留在舞台里（原尺寸），静态档 WebView 藏起暂停
+     * （省电）。动画档曾把 WebView 移到根布局全屏统一背景，但 HUD 场景是按舞台宽高比
+     * 设计的，全屏后画面被拉伸、左右裁掉看不到全貌（jk-v156 用户 verdict 2026-12-05），
+     * 已改回舞台；对话区改由全屏照片层垫底（见 refreshHomeBackground），不黑。
+     * 只管背景本身（WebView 与照片层的显隐/归属），不管 contentView 与设置页；横屏不调这里。
+     * 静态模式下四个演示快捷键跟着 WebView 一起没了，是对的（演示要动画才能播）；
+     * 切回动画用设置里的切换，齿轮在底部常驻，随时能进设置。
      * homePanel 背景与照片层由 refreshHomeBackground() 管，这里调它收尾，保证两者与模式一致。 */
     private fun applyPortraitStage() {
         if (!::hudWebView.isInitialized || !::stageLayout.isInitialized) return
@@ -930,7 +903,13 @@ class MainActivity : Activity() {
             hudWebView.visibility = View.GONE
             hudWebView.onPause()
         } else {
-            moveHudWebViewToRootPortrait()
+            // 动画档：WebView 回舞台（原尺寸，不拉伸）。舞台本来就是它的容器，
+            // 触摸直接落到 WebView，不用转发。
+            stageLayout.setOnTouchListener(null)
+            if (hudWebView.parent !== stageLayout) {
+                (hudWebView.parent as? android.view.ViewGroup)?.removeView(hudWebView)
+                stageLayout.addView(hudWebView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            }
             hudWebView.visibility = View.VISIBLE
             hudWebView.onResume()
             // 切回动画时状态可能在静态暂停期间变过（去重会吞掉同步），先清掉再推一次，跟横屏分支一致。
@@ -1851,7 +1830,8 @@ class MainActivity : Activity() {
     /** 统一背景批：贾维斯档主界面背景——整屏一张，舞台与对话区都透明透出，不再各管一块。
      * 静态图档：全屏照片层显示统一图（舞台图优先，以前设过的对话区图接着用，都没设用内置
      * 默认静帧），不压黑（用户令：静态图不要压黑），homePanel 背景置空；
-     * 动画档：照片层藏起，HUD WebView 全屏（applyPortraitStage 管归属），homePanel 背景置空。
+     * 动画档：HUD WebView 留在舞台里（原尺寸，不拉伸）；照片层照常显示统一图（没设用内置
+     * 默认静帧），舞台的 WebView 不透明、盖住上半部分，对话区透出照片层、不黑。
      * 水滴档：照片层藏起、homePanel 背景不动（applyMainStyle 置空透出流动底）；
      * 横屏：照片层藏起（WebView 全屏、内容列藏起）。设置页背景由 refreshSettingsBackground()
      * 独自管，这里只顺带调它（设置页选图回调走这条链）。 */
@@ -1869,11 +1849,8 @@ class MainActivity : Activity() {
             return
         }
         homePanel.background = null
-        if (!JarvisPrefs.isPortraitUseStatic(this)) {
-            iv.visibility = View.GONE
-            iv.setImageDrawable(null)
-            return
-        }
+        // 动画档与静态档都显示全屏照片层：静态档整屏都是图；动画档舞台的 WebView
+        // 不透明、盖住上半部分，对话区透出照片层、不黑（全屏 WebView 拉伸问题已改回舞台）。
         val uriStr = unifiedBgUri()
         if (uriStr.isBlank()) {
             iv.setImageResource(R.drawable.hud_default_still)
