@@ -112,10 +112,9 @@ class MainActivity : Activity() {
         const val LAUNCH_QUEUE_TTL_MS = 10_000L
         const val REQ_PICK_MODEL = 5151
         const val REQ_PROJECTION = 5152
-        // 彻底融合第 1 步：竖屏舞台背景图，图库选图（ACTION_OPEN_DOCUMENT 回调）。
+        // 统一背景批：贾维斯档主界面背景图（动画/静态图共用一张），图库选图（ACTION_OPEN_DOCUMENT 回调）。
+        // 对话区背景图的 5154 已随统一背景撤掉：对话区不再单独设图。
         const val REQ_PICK_PORTRAIT_BG = 5153
-        // D 批·对话区背景图（与舞台图分开），图库选图（ACTION_OPEN_DOCUMENT 回调）。
-        const val REQ_PICK_DIALOGUE_BG = 5154
         // 附件（2026-11-14）：对话框加文件，系统文件选择器回调。
         const val REQ_PICK_ATTACH_FILE = 5155
         // 第 90 批：动态水滴自定义背景，图库选图（ACTION_OPEN_DOCUMENT 回调）。
@@ -178,7 +177,6 @@ class MainActivity : Activity() {
     private lateinit var inputRow: LinearLayout
     // M34：发送按钮引用，发送中与输入框一起置灰/禁用。
     private var sendButton: Button? = null
-    private var stageImageView: ImageView? = null
     private lateinit var muteButton: ImageButton
     private lateinit var keyboardToggle: ImageButton
     // 竖屏第 4 批：设置齿轮从顶栏移到屏幕右下角（底部麦克风行最右端），只在竖屏对话框态显示。
@@ -230,14 +228,13 @@ class MainActivity : Activity() {
         }
     }
 
-    // 竖屏舞台动态/静态（设置「主界面」）：模式状态行 + 静图状态行，字段化以便
+    // 统一背景批（设置「主界面」贾维斯档）：主界面背景状态行 + 自定义行，字段化以便
     // onActivityResult 与 openSettingsPage 都能刷新（设置页只建一次，状态行不跟着重建）。
-    private lateinit var stageModeStatusText: TextView
-    private lateinit var portraitBgStatusText: TextView
-    // D 批·对话区背景图：全屏照片层（root 最底层）+ 状态行，字段化以便
-    // onActivityResult 与设置按钮都能刷新。
-    private var dialogueBgImageView: ImageView? = null
-    private lateinit var dialogueBgStatusText: TextView
+    private lateinit var homeBgStatusText: TextView
+    private lateinit var homeBgCustomRows: LinearLayout
+    // 统一背景批：全屏背景照片层（root index 1），静态图档整屏铺满、不压黑；
+    // 动画档藏起，改由 HUD WebView 全屏。旧名 dialogueBgImageView，改名以免误会。
+    private var homeBgImageView: ImageView? = null
     private lateinit var oriloBgStatusText: TextView
     private lateinit var oriloBgCustomRows: LinearLayout
     // 第 99 批·设置页背景：自己的状态行 + 自定义行 + 全屏照片层，跟水滴背景的
@@ -344,8 +341,9 @@ class MainActivity : Activity() {
         homePanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f)
-            // 方案 A·底色：整屏一块深空底——渐变只做在 homePanel 上一次（上 2/3 被
-            // 不透明的 HUD WebView 盖住，看不见；对话区露出渐变的下半段）。
+            // 统一背景批：这里只是初始值，onCreate 里 refreshHomeBackground() 会立刻按
+            // 当前模式重算——贾维斯档置空（透出全屏背景层/全屏 HUD），深空渐变不再是
+            // 对话区背景；水滴档由 applyMainStyle 置空。
             background = deepSpaceBackground()
         }
         stageLayout = buildStage()
@@ -376,16 +374,16 @@ class MainActivity : Activity() {
         root.addView(contentView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         setContentView(root)
 
-        // D 批·对话区背景图：全屏照片层，垫在 contentView 与 settingsScroll 下面，
+        // 统一背景批：全屏背景照片层，垫在 contentView 与 settingsScroll 下面，
         // 但必须在 GradientLayerView（不透明紫渐变，root index 0）之上——插 index 0
-        // 会被它全盖住，照片永远看不见。没选图时 GONE，homePanel 与 settingsScroll
-        // 沿用深空渐变。CENTER_CROP：照片铺满屏，裁边不留黑条。
-        dialogueBgImageView = ImageView(this).apply {
+        // 会被它全盖住，照片永远看不见。静态图档整屏铺满、不压黑（用户令）；
+        // 动画档 GONE，改由 HUD WebView 全屏。CENTER_CROP：照片铺满屏，裁边不留黑条。
+        homeBgImageView = ImageView(this).apply {
             layoutParams = FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
             scaleType = ImageView.ScaleType.CENTER_CROP
             visibility = View.GONE
         }.also { root.addView(it, 1) }
-        refreshDialogueBackground()
+        refreshHomeBackground()
 
         // 第 80 批（用户令，方案一）：整页流动底改由 DropletGlView 全屏画——
         // 根布局上的全屏层，插 index 2：对话背景照片层（index 1）之上、设置页与内容列之下；
@@ -478,11 +476,13 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- 中央区域：竖屏静图舞台（彻底融合第 1 步） ----------
-    // 银河动画已封存：舞台不再建 GalaxyHoloStageView，改成一张静图（居中裁剪），
-    // 默认图是 HUD 默认皮肤静帧，设置「主界面」里可从图库自选；唤醒词胶囊已撤（开关在设置里），
-    // 舞台上 2/3 只留核心动画与四个演示快捷键。
-    // 竖屏第 1 批：舞台改占上部 2/3（权重 2:1），里面放 HUD WebView（动画），静图藏起来；对话在下 1/3 ----------
+    // ---------- 中央区域：竖屏舞台（统一背景批） ----------
+    // 银河动画已封存；舞台本身不再放静图——统一背景由根布局全屏层管：
+    // 静态图档全屏背景照片层整屏铺满，动画档 HUD WebView 全屏，舞台区透明透出。
+    // 默认图是 HUD 默认皮肤静帧，设置「主界面」→贾维斯→主界面背景里可从图库自选；
+    // 唤醒词胶囊已撤（开关在设置里），舞台上 2/3 只留核心动画与四个演示快捷键。
+    // 竖屏第 1 批：舞台改占上部 2/3（权重 2:1）；动画档 HUD WebView 全屏（根布局层），
+    // 舞台区透明透出；对话在下 1/3 ----------
 
     private fun buildStage(): FrameLayout {
         val stage = FrameLayout(this)
@@ -490,13 +490,9 @@ class MainActivity : Activity() {
         // 对话区权重仍是 1f，能滚，不用多给。舞台变高后纵横比变小，
         // 全息 WebGL 的横向视野会收窄一点，但幅度小（约 7%），核心留有余量，不会裁到。
         stage.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 2.4f)
-        stageImageView = ImageView(this).apply {
-            // 静态图改 FIT_CENTER：舞台变高后整图仍完整显示，不裁剪（原 CENTER_CROP 会裁边）。
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }.also {
-            stage.addView(it, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
-        }
-        refreshStageImage()
+        // 统一背景批：舞台不再放自己的静图——静态图档由根布局全屏背景层（homeBgImageView）
+        // 整屏铺满，舞台区透明透出；动画档由 HUD WebView 全屏，舞台区同样透明透出。
+        // 舞台只留作占位，撑起上部空间。
         return stage
     }
 
@@ -552,8 +548,8 @@ class MainActivity : Activity() {
         oriloPanel.visibility = if (orilo) View.VISIBLE else View.GONE
         // 第 80 批：整页流动底现在是根布局上的 DropletGlView 全屏层（GL 自己画背景
         // + 水滴）；Orilo 档下显示它，并把 homePanel 背景置空、让流动底透满整页
-        // （含底部麦克风行）。经典档藏起它，homePanel 背景不动（对话背景图那路
-        // 在 refreshDialogueBackground 里管）。
+        // （含底部麦克风行）。经典档藏起它，homePanel 背景不动（统一背景那路
+        // 在 refreshHomeBackground 里管）。
         oriloDroplet?.visibility = if (orilo) View.VISIBLE else View.GONE
         if (orilo) homePanel.background = null
         if (!orilo) cancelOriloTyping() // 经典档下对话区藏着，打字机不用跑。
@@ -566,7 +562,7 @@ class MainActivity : Activity() {
         refreshSettingsGear()
         // 第 99 批：风格切换时重算设置页背景——设置页背景只读自己的 key，
         // 跟水滴背景彻底分开；切风格不影响设置页背景。
-        refreshDialogueBackground()
+        refreshHomeBackground()
     }
 
     /** Orilo 对话区：按 ChatHistory 重建全部气泡（用户右、助手左，字号 15 不动）；
@@ -878,87 +874,103 @@ class MainActivity : Activity() {
         settingsGearWrap.visibility = if (portrait && !hudPanelOpen) View.VISIBLE else View.GONE
     }
 
-    /** 竖屏第 1 批：把 HUD WebView 移进舞台（上 2/3），静图藏起来。唤醒词胶囊已撤，舞台只留核心动画与四个演示快捷键。 */
-    private fun moveHudWebViewToStage() {
-        if (!::hudWebView.isInitialized || !::stageLayout.isInitialized) return
-        if (hudWebView.parent !== stageLayout) {
+    /** 统一背景批：竖屏动画档——把 HUD WebView 移到根布局全屏（对话区与底部栏透明浮在上面）。
+     * WebView 后加会盖住内容列，所以 contentView 与设置页要重新置顶。
+     * 全屏后 WebView 是内容列的兄弟层、会被内容列挡住触摸：舞台区是透明占位，没有可点
+     * 的孩子，触摸落不下去，所以舞台的触摸要原样转发给 WebView（带坐标偏移），HUD 的
+     * 拖动旋转与演示按钮才能照常用。静态档不调这里（WebView 留在舞台里藏起暂停）。 */
+    private fun moveHudWebViewToRootPortrait() {
+        if (!::hudWebView.isInitialized || !::rootLayout.isInitialized) return
+        if (hudWebView.parent !== rootLayout) {
             (hudWebView.parent as? android.view.ViewGroup)?.removeView(hudWebView)
-            stageLayout.addView(hudWebView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            rootLayout.addView(hudWebView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        stageImageView?.visibility = View.GONE
+        if (::contentView.isInitialized) contentView.bringToFront()
+        settingsScroll.bringToFront()
+        stageLayout.setOnTouchListener { _, ev -> forwardStageTouchToHud(ev) }
     }
 
-    /** 横屏：把 HUD WebView 移回根布局全屏，舞台静图恢复；设置页永远在最上面。 */
+    /** 统一背景批：舞台触摸转发——舞台是透明占位，触摸本来到不了底下的全屏 WebView；
+     * 这里按舞台与 WebView 在屏幕上的位置差偏移坐标，原样派给 WebView。事件先在
+     * Activity.dispatchTouchEvent 里被手势监听看过（trackPanelSwipe），不影响面板手势。 */
+    private fun forwardStageTouchToHud(ev: MotionEvent): Boolean {
+        if (!::hudWebView.isInitialized || !::stageLayout.isInitialized) return false
+        val stageLoc = IntArray(2).also { stageLayout.getLocationOnScreen(it) }
+        val webLoc = IntArray(2).also { hudWebView.getLocationOnScreen(it) }
+        val copy = MotionEvent.obtain(ev)
+        copy.offsetLocation((stageLoc[0] - webLoc[0]).toFloat(), (stageLoc[1] - webLoc[1]).toFloat())
+        hudWebView.dispatchTouchEvent(copy)
+        copy.recycle()
+        return true
+    }
+
+    /** 横屏：把 HUD WebView 移回根布局全屏；设置页永远在最上面。 */
     private fun moveHudWebViewToRoot() {
         if (!::hudWebView.isInitialized || !::rootLayout.isInitialized) return
         if (hudWebView.parent !== rootLayout) {
             (hudWebView.parent as? android.view.ViewGroup)?.removeView(hudWebView)
             rootLayout.addView(hudWebView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         }
-        stageImageView?.visibility = View.VISIBLE
         settingsScroll.bringToFront()
     }
 
-    /** 竖屏舞台动态/静态：动画=WebView 进舞台（静图藏），静态=WebView 留在舞台里藏起暂停
-     * （省电）、静图显示。只管舞台本身（WebView 与静图的显隐/归属），不管 contentView
+    /** 统一背景批：竖屏主界面背景——动画档 WebView 全屏（根布局层），静态档 WebView 藏起暂停
+     * （省电）、全屏背景照片层显示。只管背景本身（WebView 与照片层的显隐/归属），不管 contentView
      * 与设置页；横屏不调这里。静态模式下四个演示快捷键跟着 WebView 一起没了，是对的
-     * （演示要动画才能播）；切回动画用设置里的切换，齿轮在底部常驻，随时能进设置。 */
+     * （演示要动画才能播）；切回动画用设置里的切换，齿轮在底部常驻，随时能进设置。
+     * homePanel 背景与照片层由 refreshHomeBackground() 管，这里调它收尾，保证两者与模式一致。 */
     private fun applyPortraitStage() {
         if (!::hudWebView.isInitialized || !::stageLayout.isInitialized) return
         if (JarvisPrefs.isPortraitUseStatic(this)) {
+            stageLayout.setOnTouchListener(null)
             if (hudWebView.parent !== stageLayout) {
                 (hudWebView.parent as? android.view.ViewGroup)?.removeView(hudWebView)
                 stageLayout.addView(hudWebView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
             }
             hudWebView.visibility = View.GONE
             hudWebView.onPause()
-            refreshStageImage()
-            stageImageView?.visibility = View.VISIBLE
         } else {
-            moveHudWebViewToStage()
+            moveHudWebViewToRootPortrait()
             hudWebView.visibility = View.VISIBLE
             hudWebView.onResume()
             // 切回动画时状态可能在静态暂停期间变过（去重会吞掉同步），先清掉再推一次，跟横屏分支一致。
             hudLastPushedState = null
             pushHudState(JarvisAgent.currentState())
         }
+        refreshHomeBackground()
     }
 
-    /** 竖屏舞台当前模式状态行：动画 / 静态图（+用的是默认静帧还是你选的图）。 */
-    private fun refreshStageModeStatus() {
-        if (!::stageModeStatusText.isInitialized) return
-        stageModeStatusText.text = if (JarvisPrefs.isPortraitUseStatic(this)) {
-            if (JarvisPrefs.getPortraitBgUri(this).isBlank()) "竖屏舞台：静态图（默认静帧）" else "竖屏舞台：静态图（你选的图）"
+    /** 统一背景批：主界面背景状态行——动画 / 静态图（默认图还是你选的图）。
+     * 静态图没选时用内置默认静帧；以前设过的对话区图会接着当统一背景用（见 unifiedBgUri）。 */
+    private fun refreshHomeBgStatus() {
+        if (!::homeBgStatusText.isInitialized) return
+        homeBgStatusText.text = if (JarvisPrefs.isPortraitUseStatic(this)) {
+            if (unifiedBgUri().isBlank()) "主界面背景：静态图（默认图）" else "主界面背景：静态图（你选的图）"
         } else {
-            "竖屏舞台：动画"
+            "主界面背景：动画"
         }
     }
 
-    /** 竖屏静图状态行：现在用的是默认静帧还是你选的图。 */
-    private fun refreshPortraitBgStatus() {
-        if (!::portraitBgStatusText.isInitialized) return
-        portraitBgStatusText.text = if (JarvisPrefs.getPortraitBgUri(this).isBlank()) {
-            "竖屏舞台现在用默认图（HUD 默认皮肤静帧）"
-        } else {
-            "竖屏舞台现在用你选的图"
-        }
+    /** 统一背景批：选图/恢复默认两行只在静态图档显示，动画档藏起。 */
+    private fun refreshHomeBgCustomRows() {
+        if (!::homeBgCustomRows.isInitialized) return
+        homeBgCustomRows.visibility = if (JarvisPrefs.isPortraitUseStatic(this)) View.VISIBLE else View.GONE
     }
 
-    /** D 批·对话区背景图状态行：现在用深空渐变还是你选的图。 */
-    private fun refreshDialogueBgStatus() {
-        if (!::dialogueBgStatusText.isInitialized) return
-        dialogueBgStatusText.text = if (JarvisPrefs.getDialogueBgUri(this).isBlank()) {
-            "对话区背景现在用深空渐变（默认）"
-        } else {
-            "对话区背景现在用你选的图"
-        }
+    /** 统一背景批：整屏静态图的图源——舞台图优先；以前设过的对话区图接着用，不用重选；
+     * 两者都没设用内置默认静帧（调用处用 setImageResource）。 */
+    private fun unifiedBgUri(): String {
+        val portrait = JarvisPrefs.getPortraitBgUri(this)
+        if (portrait.isNotBlank()) return portrait
+        return JarvisPrefs.getDialogueBgUri(this)
     }
 
-    /** 竖屏舞台动态/静态切换的唯一入口：写偏好、刷状态行、立即改舞台。
+    /** 统一背景批：主界面背景动画/静态切换的唯一入口：写偏好、刷状态行与自定义行、立即改背景。
      * 正在设置页里时不直接碰 WebView（设置页关掉时 applyOrientationLayout 会统一应用）。 */
     private fun setPortraitStageMode(useStatic: Boolean) {
         JarvisPrefs.setPortraitUseStatic(this, useStatic)
-        refreshStageModeStatus()
+        refreshHomeBgStatus()
+        refreshHomeBgCustomRows()
         if (!showingSettings) applyPortraitStage()
     }
 
@@ -1743,42 +1755,8 @@ class MainActivity : Activity() {
         )
     }
 
-    // ---------- 彻底融合第 1 步：竖屏舞台静图 ----------
-
-    /** 舞台图：没选过用内置默认静帧；选过用图库那张（按宽度等比缩小解码，大照片不占满内存）。
-     * 授权丢了或解不出来就回默认图，不报错。 */
-    private fun refreshStageImage() {
-        val iv = stageImageView ?: return
-        val uriStr = JarvisPrefs.getPortraitBgUri(this)
-        if (uriStr.isBlank()) {
-            iv.setImageResource(R.drawable.hud_default_still)
-            return
-        }
-        val uri = try {
-            Uri.parse(uriStr)
-        } catch (e: Exception) {
-            null
-        }
-        if (uri == null) {
-            iv.setImageResource(R.drawable.hud_default_still)
-            return
-        }
-        uiScope.launch(Dispatchers.IO) {
-            val bmp = decodeSampledBitmap(uri, 1080)
-            withContext(Dispatchers.Main) {
-                if (bmp != null) iv.setImageBitmap(bmp) else iv.setImageResource(R.drawable.hud_default_still)
-            }
-        }
-    }
-
-    // D 批·对话区背景图上的暗色罩子：纵向黑渐变，上 70% → 下 60%（第一版估值，
-    // 真机看亮照片上的白字清不清晰再调）。只在有照片时用，没照片时沿用深空渐变。
-    // 每次调用返回一个新的 GradientDrawable——一个 Drawable 实例不能同时挂在两个 View 上。
-    private fun dialogueScrim(): GradientDrawable =
-        GradientDrawable(
-            GradientDrawable.Orientation.TOP_BOTTOM,
-            intArrayOf(0xB3000000.toInt(), 0x99000000.toInt())
-        )
+    // 统一背景批：舞台静图（refreshStageImage）与对话区暗罩子（dialogueScrim）已随统一背景撤掉——
+    // 静态图整屏铺满、不压黑（用户令），不再有单独的舞台图与罩子。
 
     // 第 99 批（用户令：设置页背景与水滴背景彻底分开）：设置页自定义背景是否在用。
     // 只读设置页自己的 key，不读水滴背景（Orilo）的 key，不看主界面风格——
@@ -1870,23 +1848,36 @@ class MainActivity : Activity() {
         }
     }
 
-    /** D 批·对话区背景图：选过用图库那张（按宽度等比缩小解码，大照片不占满内存），
-     * 上面压一层暗色罩子保白字可读；没选过/授权丢了/解不出来就回深空渐变，
-     * 不报错、不弹 toast。第 102 批：对话图只在贾维斯档下（全屏照片层 +
-     * homePanel 暗罩子）；水滴档下水滴背景和对话框是一体的，不单独设对话图。
-     * 这里再也不碰设置页背景——设置页背景由 refreshSettingsBackground()
-     * 独自管，对话图不进设置页。 */
-    private fun refreshDialogueBackground() {
-        val iv = dialogueBgImageView ?: return
+    /** 统一背景批：贾维斯档主界面背景——整屏一张，舞台与对话区都透明透出，不再各管一块。
+     * 静态图档：全屏照片层显示统一图（舞台图优先，以前设过的对话区图接着用，都没设用内置
+     * 默认静帧），不压黑（用户令：静态图不要压黑），homePanel 背景置空；
+     * 动画档：照片层藏起，HUD WebView 全屏（applyPortraitStage 管归属），homePanel 背景置空。
+     * 水滴档：照片层藏起、homePanel 背景不动（applyMainStyle 置空透出流动底）；
+     * 横屏：照片层藏起（WebView 全屏、内容列藏起）。设置页背景由 refreshSettingsBackground()
+     * 独自管，这里只顺带调它（设置页选图回调走这条链）。 */
+    private fun refreshHomeBackground() {
+        val iv = homeBgImageView ?: return
         refreshSettingsBackground()
-        // 第 93 批（用户令：自定义背景不压黑）已由 refreshSettingsBackground 接管：
-        // 设置页自定义在用时设置页背景置空透出自己的图，这里不再读水滴背景的 key。
-        val uriStr = JarvisPrefs.getDialogueBgUri(this)
-        if (uriStr.isBlank()) {
+        if (JarvisPrefs.isOriloStyle(this)) {
             iv.visibility = View.GONE
             iv.setImageDrawable(null)
-            // Orilo 档下 homePanel 背景由 applyMainStyle 置空（透出流动底），这里别盖回去。
-            if (!JarvisPrefs.isOriloStyle(this)) homePanel.background = deepSpaceBackground()
+            return
+        }
+        if (resources.configuration.orientation != Configuration.ORIENTATION_PORTRAIT) {
+            iv.visibility = View.GONE
+            iv.setImageDrawable(null)
+            return
+        }
+        homePanel.background = null
+        if (!JarvisPrefs.isPortraitUseStatic(this)) {
+            iv.visibility = View.GONE
+            iv.setImageDrawable(null)
+            return
+        }
+        val uriStr = unifiedBgUri()
+        if (uriStr.isBlank()) {
+            iv.setImageResource(R.drawable.hud_default_still)
+            iv.visibility = View.VISIBLE
             return
         }
         val uri = try {
@@ -1895,10 +1886,8 @@ class MainActivity : Activity() {
             null
         }
         if (uri == null) {
-            iv.visibility = View.GONE
-            iv.setImageDrawable(null)
-            // Orilo 档下 homePanel 背景由 applyMainStyle 置空（透出流动底），这里别盖回去。
-            if (!JarvisPrefs.isOriloStyle(this)) homePanel.background = deepSpaceBackground()
+            iv.setImageResource(R.drawable.hud_default_still)
+            iv.visibility = View.VISIBLE
             return
         }
         uiScope.launch(Dispatchers.IO) {
@@ -1906,19 +1895,10 @@ class MainActivity : Activity() {
             withContext(Dispatchers.Main) {
                 if (bmp != null) {
                     iv.setImageBitmap(bmp)
-                    // Orilo 档下整页是流动液态玻璃底（根布局全屏层，盖在照片层之上），
-                    // 照片不显示、homePanel 背景置空，免得暗罩子压住流动底。
-                    if (JarvisPrefs.isOriloStyle(this@MainActivity)) {
-                        iv.visibility = View.GONE
-                    } else {
-                        iv.visibility = View.VISIBLE
-                        homePanel.background = dialogueScrim()
-                    }
+                    iv.visibility = View.VISIBLE
                 } else {
-                    iv.visibility = View.GONE
-                    iv.setImageDrawable(null)
-                    // Orilo 档下 homePanel 背景由 applyMainStyle 置空（透出流动底），这里别盖回去。
-                    if (!JarvisPrefs.isOriloStyle(this@MainActivity)) homePanel.background = deepSpaceBackground()
+                    iv.setImageResource(R.drawable.hud_default_still)
+                    iv.visibility = View.VISIBLE
                 }
             }
         }
@@ -3319,9 +3299,8 @@ class MainActivity : Activity() {
         settingsPageHost.visibility = View.VISIBLE
         settingsScroll.scrollTo(0, 0)
         if (title == "主界面") {
-            refreshPortraitBgStatus()
-            refreshStageModeStatus()
-            refreshDialogueBgStatus()
+            refreshHomeBgStatus()
+            refreshHomeBgCustomRows()
         }
         if (title == "设置页背景") {
             refreshSettingsBgStatus()
@@ -4070,7 +4049,8 @@ class MainActivity : Activity() {
         refreshShizukuStatus()
     }
 
-    /** 彻底融合第 1 步：「主界面」分区——竖屏舞台背景图（图库自选，未选时用内置默认静帧）。 */
+    /** 统一背景批：「主界面」分区——贾维斯档只留一个主界面背景（动画/静态图），整屏一张；
+     * 动态水滴档走水滴背景。 */
     private fun buildHomeScreenSection(root: LinearLayout) {
         root.addView(TextView(this).apply {
             text = "主界面"; textSize = 18f; setTextColor(Color.WHITE); setPadding(0, dp(24), 0, dp(8))
@@ -4084,20 +4064,33 @@ class MainActivity : Activity() {
             toast(if (i == 1) "已切到动态水滴风格" else "已切回贾维斯风格")
             recreate()
         })
-        // 第 90 批：动态水滴档下不藏起来了，改成“水滴背景”区；下面三组
-        // （竖屏背景图 / 对话区背景图 / 竖屏舞台模式）只属于贾维斯档。
-        // 第 102 批：对话图只在贾维斯档下；水滴档下水滴背景和对话框是一体
-        // 的（要么动态动画、要么自定义图），不单独设对话图。
+        // 统一背景批：动态水滴档下是“水滴背景”区；贾维斯档下是统一的“主界面背景”区，
+        // 两档各管各的背景，互不相干。
         if (JarvisPrefs.isOriloStyle(this)) {
             buildOriloBgSection(root)
             return
         }
-        portraitBgStatusText = TextView(this).apply {
+        // 统一背景批：贾维斯档下只留一个“主界面背景”（动画 / 静态图），舞台与对话区共用
+        // 整屏一张背景；以前竖屏背景图 / 对话区背景图 / 舞台模式三组并成这一组。
+        buildUnifiedHomeBgSection(root)
+    }
+
+    /** 统一背景批：贾维斯档「主界面背景」——动画 / 静态图两档，整屏一张背景。
+     * 动画：HUD WebView 全屏；静态图：一张图全屏铺满、不压黑（用户令）。
+     * 选图与恢复默认只在静态图档显示；以前设过的对话区图接着当统一背景用，不用重选。 */
+    private fun buildUnifiedHomeBgSection(root: LinearLayout) {
+        root.addView(segmentedRow("主界面背景", listOf("动画", "静态图"),
+            if (JarvisPrefs.isPortraitUseStatic(this)) 1 else 0) { i ->
+            setPortraitStageMode(i == 1)
+            toast(if (i == 1) "主界面背景已切到静态图" else "主界面背景已切到动画")
+        })
+        homeBgStatusText = TextView(this).apply {
             textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
         }
-        refreshPortraitBgStatus()
-        root.addView(portraitBgStatusText)
-        root.addView(btn("从图库选一张竖屏背景图") {
+        refreshHomeBgStatus()
+        root.addView(homeBgStatusText)
+        homeBgCustomRows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        homeBgCustomRows.addView(btn("从图库选一张背景图") {
             try {
                 val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
@@ -4110,59 +4103,15 @@ class MainActivity : Activity() {
                 toast("打不开图库：${e.message}")
             }
         })
-        root.addView(btn("恢复默认图") {
+        homeBgCustomRows.addView(btn("恢复默认图") {
             JarvisPrefs.setPortraitBgUri(this, "")
-            refreshStageImage()
-            refreshPortraitBgStatus()
-            refreshStageModeStatus()
+            JarvisPrefs.setDialogueBgUri(this, "")
+            refreshHomeBackground()
+            refreshHomeBgStatus()
             toast("已恢复默认图")
         })
-        // 第 102 批：对话区背景图只在贾维斯档下（抽成单独函数，只这里调它）。
-        buildDialogueBgSection(root)
-        // 竖屏舞台动态/静态切换：当前模式 + 动画/静态图两项，点中即切换并立即生效。
-        stageModeStatusText = TextView(this).apply {
-            textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
-        }
-        refreshStageModeStatus()
-        root.addView(stageModeStatusText)
-        root.addView(btn("竖屏舞台用动画") {
-            setPortraitStageMode(false)
-            toast("竖屏舞台已切到动画")
-        })
-        root.addView(btn("竖屏舞台用静态图") {
-            setPortraitStageMode(true)
-            toast("竖屏舞台已切到静态图")
-        })
-    }
-
-    /** 第 101 批抽出来的对话区背景图（与舞台图分开选）——状态行 + 选图 + 清除（回深空渐变）。
-     * 第 102 批：只在贾维斯档下用（全屏照片层 + homePanel 暗罩子）；水滴档下
-     * 不设对话图（水滴背景和对话框是一体的）。只进对话区，不进设置页、不进水滴背景。 */
-    private fun buildDialogueBgSection(root: LinearLayout) {
-        dialogueBgStatusText = TextView(this).apply {
-            textSize = 12f; setTextColor(0xB3FFFFFF.toInt()); setPadding(0, dp(8), 0, 0)
-        }
-        refreshDialogueBgStatus()
-        root.addView(dialogueBgStatusText)
-        root.addView(btn("从图库选一张对话区背景图") {
-            try {
-                val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "image/*"
-                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
-                }
-                @Suppress("DEPRECATION")
-                startActivityForResult(i, REQ_PICK_DIALOGUE_BG)
-            } catch (e: Exception) {
-                toast("打不开图库：${e.message}")
-            }
-        })
-        root.addView(btn("清除对话区背景图") {
-            JarvisPrefs.setDialogueBgUri(this, "")
-            refreshDialogueBackground()
-            refreshDialogueBgStatus()
-            toast("对话区背景已恢复渐变")
-        })
+        root.addView(homeBgCustomRows)
+        refreshHomeBgCustomRows()
     }
 
     /** 第 90 批：动态水滴档下的“水滴背景”——默认动态 / 自定义静态图。 */
@@ -4172,7 +4121,7 @@ class MainActivity : Activity() {
             JarvisPrefs.setOriloBgMode(this, if (i == 1) JarvisPrefs.ORILO_BG_CUSTOM else JarvisPrefs.ORILO_BG_DEFAULT)
             refreshOriloBgStatus()
             refreshOriloBgCustomRows()
-            refreshDialogueBackground() // 第 99 批：水滴背景只管主界面，不再动设置页背景（设置页只读自己的 key）。
+            refreshHomeBackground() // 第 99 批：水滴背景只管主界面，不再动设置页背景（设置页只读自己的 key）。
             toast(if (i == 1) "已切到自定义背景" else "已切回默认动态")
         })
         oriloBgStatusText = TextView(this).apply {
@@ -4230,7 +4179,7 @@ class MainActivity : Activity() {
             JarvisPrefs.setSettingsBgMode(this, if (i == 1) JarvisPrefs.SETTINGS_BG_CUSTOM else JarvisPrefs.SETTINGS_BG_DEFAULT)
             refreshSettingsBgStatus()
             refreshSettingsBgCustomRows()
-            refreshDialogueBackground() // 第 99 批：切模式立刻重算设置页背景（自定义→透出自己的图，不压黑）。
+            refreshHomeBackground() // 第 99 批：切模式立刻重算设置页背景（自定义→透出自己的图，不压黑）。
             toast(if (i == 1) "已切到自定义背景" else "已切回默认背景")
         })
         settingsBgStatusText = TextView(this).apply {
@@ -4655,7 +4604,7 @@ class MainActivity : Activity() {
                 }
                 JarvisPrefs.setOriloCustomBgUri(this, uri.toString())
                 refreshOriloBgStatus()
-                refreshDialogueBackground() // 第 99 批：水滴背景只管主界面，不再动设置页背景。
+                refreshHomeBackground() // 第 99 批：水滴背景只管主界面，不再动设置页背景。
                 toast("水滴背景图已换")
             }
             return
@@ -4672,12 +4621,12 @@ class MainActivity : Activity() {
                 }
                 JarvisPrefs.setSettingsCustomBgUri(this, uri.toString())
                 refreshSettingsBgStatus()
-                refreshDialogueBackground() // 第 99 批：选图后设置页立刻透出自己的图，不压黑。
+                refreshHomeBackground() // 第 99 批：选图后设置页立刻透出自己的图，不压黑。
                 toast("设置页背景图已换")
             }
             return
         }
-        // 彻底融合第 1 步：竖屏舞台背景图——图库选图回调，拿持久授权存起来，立即换图。
+        // 统一背景批：主界面背景图——图库选图回调，拿持久授权存起来，立即换背景。
         if (requestCode == REQ_PICK_PORTRAIT_BG) {
             val uri = data?.data
             if (resultCode == RESULT_OK && uri != null) {
@@ -4687,27 +4636,11 @@ class MainActivity : Activity() {
                     // 拿不到持久授权也先用着：本次能显示，下次打开可能回默认图。
                 }
                 JarvisPrefs.setPortraitBgUri(this, uri.toString())
-                refreshPortraitBgStatus()
                 // 选了图就自动切到静态图，让用户马上看到效果（设置页关掉就看到变化）。
                 setPortraitStageMode(true)
-                refreshStageImage()
-                toast("竖屏背景图已换")
-            }
-            return
-        }
-        // D 批·对话区背景图——图库选图回调，拿持久授权存起来，立即换背景。
-        if (requestCode == REQ_PICK_DIALOGUE_BG) {
-            val uri = data?.data
-            if (resultCode == RESULT_OK && uri != null) {
-                try {
-                    contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                } catch (e: Exception) {
-                    // 拿不到持久授权也先用着：本次能显示，下次打开可能回渐变。
-                }
-                JarvisPrefs.setDialogueBgUri(this, uri.toString())
-                refreshDialogueBgStatus()
-                refreshDialogueBackground()
-                toast("对话区背景图已换")
+                refreshHomeBackground()
+                refreshHomeBgStatus()
+                toast("背景图已换")
             }
             return
         }

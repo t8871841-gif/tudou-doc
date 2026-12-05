@@ -425,10 +425,10 @@ object JarvisPrefs {
         p(ctx).edit().putString(KEY_SYSINFO_LAST_HARVEST_NOTE, note).apply()
     }
 
-    // ---------- 彻底融合第 1 步：竖屏舞台背景图（图库自选） ----------
+    // ---------- 统一背景批：贾维斯档主界面背景图（图库自选） ----------
     // 存图库 URI 字符串；空 = 用内置默认静帧。URI 拿的是持久授权
     // （takePersistableUriPermission），重启后还在；授权丢了就回默认图
-    // （MainActivity.refreshStageImage 里兜底）。
+    // （MainActivity.refreshHomeBackground 里兜底）。
     private const val KEY_PORTRAIT_BG_URI = "portrait_bg_uri"
 
     fun getPortraitBgUri(ctx: Context): String = p(ctx).getString(KEY_PORTRAIT_BG_URI, "") ?: ""
@@ -436,10 +436,11 @@ object JarvisPrefs {
         p(ctx).edit().putString(KEY_PORTRAIT_BG_URI, v).apply()
     }
 
-    // ---------- D 批·对话区背景图（图库自选，与舞台图分开） ----------
-    // 存图库 URI 字符串；空 = 不用照片，沿用深空渐变。URI 拿的是持久授权
-    // （takePersistableUriPermission），重启后还在；授权丢了或解不出来就回渐变
-    // （MainActivity.refreshDialogueBackground 里兜底）。
+    // ---------- 统一背景批：旧对话区背景图（只作统一背景的兜底图源） ----------
+    // 统一背景后对话区不再单独设图；这个 key 不再有入口，只留作迁移：
+    // 以前设过对话区图、舞台图没设时，统一背景接着用这张（MainActivity.unifiedBgUri），
+    // 不用重选；恢复默认图时两个 key 一起清。授权丢了或解不出来就回默认静帧
+    // （MainActivity.refreshHomeBackground 里兜底）。
     private const val KEY_DIALOGUE_BG_URI = "dialogue_bg_uri"
 
     fun getDialogueBgUri(ctx: Context): String = p(ctx).getString(KEY_DIALOGUE_BG_URI, "") ?: ""
@@ -447,9 +448,9 @@ object JarvisPrefs {
         p(ctx).edit().putString(KEY_DIALOGUE_BG_URI, v).apply()
     }
 
-    // ---------- 竖屏舞台动态/静态 ----------
-    // 竖屏舞台用动画还是静态图；默认 false=动画。静态时竖屏舞台显示静图
-    // （自定义 URI 或默认静帧），WebView 藏起暂停以省电；横屏不受影响，永远是 WebView 全屏。
+    // ---------- 统一背景批：主界面背景动画/静态 ----------
+    // 贾维斯档主界面背景用动画还是静态图；默认 false=动画。静态时一张图全屏铺满、
+    // 不压黑，WebView 藏起暂停以省电；动画时 HUD WebView 全屏；横屏不受影响，永远是 WebView 全屏。
     private const val KEY_PORTRAIT_USE_STATIC = "portrait_use_static"
 
     fun isPortraitUseStatic(ctx: Context): Boolean = p(ctx).getBoolean(KEY_PORTRAIT_USE_STATIC, false)
