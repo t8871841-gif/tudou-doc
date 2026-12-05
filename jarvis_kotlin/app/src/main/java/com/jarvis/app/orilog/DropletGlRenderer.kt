@@ -72,11 +72,6 @@ class DropletGlRenderer(private val context: Context) {
     private var customBgIw = 0
     private var customBgIh = 0
     private var customBgUvRect = floatArrayOf(0f, 0f, 1f, 1f)
-    // ---- 水滴照片内置图层（用户令 2026-12-05）：自定义模式下，水滴照片做到 App 里，
-    // 画在动态水滴后面；用户自定义背景图仍可换。悬浮球模式不画。
-    private var dropPhotoTexId = 0
-    private var dropPhotoProgram = 0
-    private var dropPhotoTried = false
     private var viewW = 0
     private var viewH = 0
     private var startMs = 0L
@@ -206,26 +201,6 @@ class DropletGlRenderer(private val context: Context) {
             vec2 uv = gl_FragCoord.xy / uRes;
             uv = vec2(uUvRect.x + uv.x * uUvRect.z, uUvRect.y + uv.y * uUvRect.w);
             oColor = vec4(texture(uTex, uv).rgb, 1.0);
-        }
-    """.trimIndent()
-
-    // ---- 水滴照片叠加片元着色器（用户令 2026-12-05）：只在 uDropRect 矩形内
-    // 采样水滴照片纹理，矩形外 discard；输出带 alpha，靠预乘混合叠到 FBO 背景上。
-    // uDropRect 是像素矩形（x, y, w, h），y 从下往上（gl_FragCoord 同原点）。
-    // Bitmap 行 0 是图顶、纹理 v=0 是行 0，所以 v 要翻转（跟 blit 的负 vScale 同理）。
-    private val dropPhotoFragSrc = """
-        #version 300 es
-        precision highp float;
-        uniform vec4 uDropRect;
-        uniform sampler2D uTex;
-        out vec4 oColor;
-        void main() {
-            vec2 fc = gl_FragCoord.xy;
-            if (fc.x < uDropRect.x || fc.x > uDropRect.x + uDropRect.z ||
-                fc.y < uDropRect.y || fc.y > uDropRect.y + uDropRect.w) discard;
-            vec2 uv = vec2((fc.x - uDropRect.x) / uDropRect.z,
-                           1.0 - (fc.y - uDropRect.y) / uDropRect.w);
-            oColor = texture(uTex, uv);
         }
     """.trimIndent()
 
@@ -771,10 +746,6 @@ class DropletGlRenderer(private val context: Context) {
         if (bgProgram != 0) GLES30.glDeleteProgram(bgProgram)
         if (dropProgram != 0) GLES30.glDeleteProgram(dropProgram)
         if (blitProgram != 0) GLES30.glDeleteProgram(blitProgram)
-        if (dropPhotoProgram != 0) GLES30.glDeleteProgram(dropPhotoProgram)
-        if (dropPhotoTexId != 0) GLES30.glDeleteTextures(1, intArrayOf(dropPhotoTexId), 0)
-        dropPhotoTexId = 0
-        dropPhotoTried = false
         if (fboId != 0) GLES30.glDeleteFramebuffers(1, intArrayOf(fboId), 0)
         if (bgTexId != 0) GLES30.glDeleteTextures(1, intArrayOf(bgTexId), 0)
         // 第 90 批：自定义背景纹理也随上下文重建，URI 记下来下次重载。
@@ -784,7 +755,6 @@ class DropletGlRenderer(private val context: Context) {
         bgProgram = buildProgram(vertSrc, bgFragSrc)
         dropProgram = buildProgram(vertSrc, dropFragSrc)
         blitProgram = buildProgram(vertSrc, blitFragSrc)
-        dropPhotoProgram = buildProgram(vertSrc, dropPhotoFragSrc)
         startMs = SystemClock.uptimeMillis()
         val fbo = IntArray(1)
         GLES30.glGenFramebuffers(1, fbo, 0)
@@ -823,25 +793,14 @@ class DropletGlRenderer(private val context: Context) {
         // 第 90 批：自定义静态背景——选了图就把图画进 FBO 代替程序化背景；
         // 没选图、加载失败或默认动态时走原来的程序化背景。后面贴图和水滴
         // 折射都采这份 FBO 纹理，同步是结构保证的。
-        // 用户令 2026-12-05：自定义模式下，背景 = 用户自定义图（有就画）
-        // 或黑色（没图就清黑），再叠内置水滴照片（在动态水滴后面）；
-        // 默认模式走程序化背景，不叠水滴照片；悬浮球模式不画背景也不叠。
-        val customMode = !orbMode && com.jarvis.app.JarvisPrefs.isOriloBgCustom(context)
-        if (customMode) {
-            if (ensureCustomBg()) {
-                GLES30.glUseProgram(blitProgram)
-                setVec2(blitProgram, "uRes", viewW.toFloat(), viewH.toFloat())
-                setVec4(blitProgram, "uUvRect", customBgUvRect[0], customBgUvRect[1], customBgUvRect[2], customBgUvRect[3])
-                GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, customBgTexId)
-                setInt(blitProgram, "uTex", 0)
-                GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-            } else {
-                // 没选图或加载失败：清黑（直接指定颜色清，不动 glClearColor，
-                // 免得改了悬浮球要的透明清色）。
-                GLES30.glClearBufferfv(GLES30.GL_COLOR, 0, floatArrayOf(0f, 0f, 0f, 1f), 0)
-            }
-            drawDropPhotoOverlay()
+        if (ensureCustomBg()) {
+            GLES30.glUseProgram(blitProgram)
+            setVec2(blitProgram, "uRes", viewW.toFloat(), viewH.toFloat())
+            setVec4(blitProgram, "uUvRect", customBgUvRect[0], customBgUvRect[1], customBgUvRect[2], customBgUvRect[3])
+            GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
+            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, customBgTexId)
+            setInt(blitProgram, "uTex", 0)
+            GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
         } else {
             GLES30.glUseProgram(bgProgram)
             setVec2(bgProgram, "uRes", viewW.toFloat(), viewH.toFloat())
@@ -1026,63 +985,6 @@ class DropletGlRenderer(private val context: Context) {
             android.util.Log.e("DropletGl", "custom bg load failed: $uriStr", e)
             return false
         }
-    }
-
-    // ---- 水滴照片内置图层（用户令 2026-12-05）：assets 里的 orilo_drop_photo.png，
-    // 700×700，水滴圆居中（直径 548）。只加载一次；上下文重建时由 onSurfaceCreated
-    // 清掉重载。加载失败记下来不再每帧重试。
-    private fun ensureDropPhotoTexture(): Boolean {
-        if (dropPhotoTexId != 0) return true
-        if (dropPhotoTried) return false
-        dropPhotoTried = true
-        try {
-            val bmp = context.assets.open("orilo_drop_photo.png").use {
-                android.graphics.BitmapFactory.decodeStream(it)
-            } ?: return false
-            val tex = IntArray(1)
-            GLES30.glGenTextures(1, tex, 0)
-            dropPhotoTexId = tex[0]
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, dropPhotoTexId)
-            android.opengl.GLUtils.texImage2D(GLES30.GL_TEXTURE_2D, 0, bmp, 0)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE)
-            GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-            bmp.recycle()
-            return true
-        } catch (e: Exception) {
-            android.util.Log.e("DropletGl", "drop photo load failed", e)
-            return false
-        }
-    }
-
-    // 自定义模式：把内置水滴照片叠到 FBO 背景上（动态水滴后面）。
-    // 位置按水滴中心/半径算（跟水滴 pass 同一套量：半径按屏宽 19%，中心 viewW/2、
-    // viewH×0.225）；照片水滴直径是玻璃水滴的 400/410（用户令 2026-12-05：再大一点）；
-    // 资源是 700×700 正方形，水滴圆居中，所以叠加正方形边长 = 照片水滴直径 × 700/548。
-    private fun drawDropPhotoOverlay() {
-        if (!ensureDropPhotoTexture()) return
-        val screenW = context.resources.displayMetrics.widthPixels.toFloat()
-        val r = screenW * 0.19f * radiusScale
-        val photoD = r * 2f * (400f / 410f)
-        val side = photoD * (700f / 548f)
-        val cx = viewW / 2f
-        val cy = viewH * centerYFrac
-        // gl_FragCoord y 从下往上：矩形底边 = viewH - (cy + side/2)。
-        val rectX = cx - side / 2f
-        val rectY = viewH - (cy + side / 2f)
-        GLES30.glEnable(GLES30.GL_BLEND)
-        // 资源是 Bitmap 预乘 alpha，用 ONE 混合（跟悬浮球水滴 pass 同理）。
-        GLES30.glBlendFunc(GLES30.GL_ONE, GLES30.GL_ONE_MINUS_SRC_ALPHA)
-        GLES30.glUseProgram(dropPhotoProgram)
-        setVec4(dropPhotoProgram, "uDropRect", rectX, rectY, side, side)
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, dropPhotoTexId)
-        setInt(dropPhotoProgram, "uTex", 0)
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
-        GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        GLES30.glDisable(GLES30.GL_BLEND)
     }
 
     // 居中裁剪 UV 矩形（u0, vTop, uScale, vScale)：图比屏宽裁左右，图比屏高裁上下；
