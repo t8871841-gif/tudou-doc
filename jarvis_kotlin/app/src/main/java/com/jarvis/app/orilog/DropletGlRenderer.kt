@@ -1059,13 +1059,13 @@ class DropletGlRenderer(private val context: Context) {
 
     // 自定义模式：把内置水滴照片叠到 FBO 背景上（动态水滴后面）。
     // 位置按水滴中心/半径算（跟水滴 pass 同一套量：半径按屏宽 19%，中心 viewW/2、
-    // viewH×0.225）；照片水滴直径是玻璃水滴的 330/410；资源是 700×700 正方形，
-    // 水滴圆居中，所以叠加正方形边长 = 照片水滴直径 × 700/548。
+    // viewH×0.225）；照片水滴直径是玻璃水滴的 370/410（用户令 2026-12-05：再大一点）；
+    // 资源是 700×700 正方形，水滴圆居中，所以叠加正方形边长 = 照片水滴直径 × 700/548。
     private fun drawDropPhotoOverlay() {
         if (!ensureDropPhotoTexture()) return
         val screenW = context.resources.displayMetrics.widthPixels.toFloat()
         val r = screenW * 0.19f * radiusScale
-        val photoD = r * 2f * (330f / 410f)
+        val photoD = r * 2f * (370f / 410f)
         val side = photoD * (700f / 548f)
         val cx = viewW / 2f
         val cy = viewH * centerYFrac
